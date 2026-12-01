@@ -215,12 +215,12 @@ func (c *Controller) UpdateRootChainInfo(info *lib.RootChainInfo) {
 	if info.LastValidatorSet == nil || len(info.LastValidatorSet.ValidatorSet) == 0 {
 		// signal to reset consensus and start a new height
 		c.Consensus.ResetBFT <- bft.ResetBFT{IsRootChainUpdate: false, StartTime: timestamp}
-	} else if activeRootChainId == c.Config.ChainId {
+	} else if activeRootChainId == c.Config.ChainId || !pinnedRootHeightEnabled(c.FSM) {
 		// signal to reset consensus
 		c.Consensus.ResetBFT <- bft.ResetBFT{IsRootChainUpdate: true, StartTime: timestamp}
 	}
-	// nested chains don't reset: the committee is pinned by the last committed block,
-	// so root updates are only cached and never interrupt a round in progress
+	// once the pinned root height is enabled, nested chains don't reset: the committee is pinned by the
+	// last committed block, so root updates are only cached and never interrupt a round in progress
 	// update the peer 'must connect'
 	c.UpdateP2PMustConnect(info.ValidatorSet)
 }
@@ -529,7 +529,8 @@ func (c *Controller) RootChainHeight() uint64 {
 // pinned is false when no committed record applies and the latest known root height is used instead
 func (c *Controller) ActiveRootHeight() (rootHeight uint64, pinned bool) {
 	// own root chains use their own latest height, as root updates and new heights coincide
-	if c.LoadIsOwnRoot() {
+	// before the upgrade, nested chains follow the latest root height as well
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
 		return c.RootChainHeight(), false
 	}
 	// get the root build height recorded by the last committed block
@@ -544,8 +545,8 @@ func (c *Controller) ActiveRootHeight() (rootHeight uint64, pinned bool) {
 // CheckRootBuildHeight() validates the root build height of a proposal before voting for it
 // NOTE: these are local voting rules, block validity on replay only depends on committed data
 func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64, lockedReproposal bool) lib.ErrorI {
-	// own root chains build on their own height
-	if c.LoadIsOwnRoot() {
+	// own root chains build on their own height, and nothing is pinned before the upgrade
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
 		return nil
 	}
 	// the next committee must be pinned to an actual root height
@@ -571,8 +572,8 @@ func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64, lockedReproposal
 // CheckActiveRootHeight() ensures a certificate was signed by the pinned committee or a newer one
 // NOTE: uses only committed data, so live and syncing nodes evaluate it identically
 func (c *Controller) CheckActiveRootHeight(qc *lib.QuorumCertificate) lib.ErrorI {
-	// own root chains aren't pinned
-	if c.LoadIsOwnRoot() {
+	// own root chains aren't pinned, and nothing is pinned before the upgrade
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
 		return nil
 	}
 	// only enforce when the last committed block recorded a root build height
@@ -584,6 +585,12 @@ func (c *Controller) CheckActiveRootHeight(qc *lib.QuorumCertificate) lib.ErrorI
 		return lib.ErrWrongRootHeight()
 	}
 	return nil
+}
+
+// pinnedRootHeightEnabled() returns true if the protocol upgrade that pins nested chain committees is active
+// for the height the state machine is building
+func pinnedRootHeightEnabled(sm *fsm.StateMachine) bool {
+	return sm.IsFeatureEnabled(fsm.PinnedRootHeightProtocolVersion)
 }
 
 // lastRootBuildHeight() returns the root build height recorded by the last committed block and the root height that signed it

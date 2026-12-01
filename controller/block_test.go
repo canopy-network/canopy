@@ -100,6 +100,7 @@ func newRootHeightTestChain(t *testing.T, chainId, rootChainId, latestRootHeight
 	genesis.SetStore(db)
 	consParams := fsm.DefaultParams().Consensus
 	consParams.RootChainId = rootChainId
+	consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.PinnedRootHeightProtocolVersion)
 	require.NoError(t, genesis.SetParamsCons(consParams))
 	_, err = db.Commit()
 	require.NoError(t, err)
@@ -133,6 +134,16 @@ func (r *rootHeightTestChain) setRootChainId(rootChainId uint64) {
 	consParams, err := r.c.FSM.GetParamsCons()
 	require.NoError(r.t, err)
 	consParams.RootChainId = rootChainId
+	require.NoError(r.t, r.c.FSM.SetParamsCons(consParams))
+}
+
+// disableUpgrade() sets the protocol version of the block being built to the current one, where the pinned root height isn't active yet
+func (r *rootHeightTestChain) disableUpgrade() {
+	r.t.Helper()
+	require.Less(r.t, uint64(fsm.CurrentProtocolVersion), uint64(fsm.PinnedRootHeightProtocolVersion))
+	consParams, err := r.c.FSM.GetParamsCons()
+	require.NoError(r.t, err)
+	consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.CurrentProtocolVersion)
 	require.NoError(r.t, r.c.FSM.SetParamsCons(consParams))
 }
 
@@ -194,6 +205,16 @@ func TestActiveRootHeight(t *testing.T) {
 			},
 			expectedHeight: latest,
 		},
+		{
+			name:    "before the upgrade",
+			detail:  "a nested chain follows the latest root height until the pinned root height is enabled",
+			chainId: nestedId,
+			build: func(r *rootHeightTestChain) {
+				r.commit(100, 103)
+				r.disableUpgrade()
+			},
+			expectedHeight: latest,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,6 +235,7 @@ func TestCheckRootBuildHeight(t *testing.T) {
 		latest           uint64
 		rcBuildHeight    uint64
 		lockedReproposal bool
+		disabled         bool
 		expectErr        bool
 	}{
 		{name: "valid", detail: "between the record and the latest root height", chainId: 2, latest: 110, rcBuildHeight: 105},
@@ -224,11 +246,15 @@ func TestCheckRootBuildHeight(t *testing.T) {
 		{name: "too stale", detail: "lagging more than the maximum delays rotation", chainId: 2, latest: 100 + lib.MaxRootBuildHeightLag + 1, rcBuildHeight: 100, expectErr: true},
 		{name: "stale locked reproposal", detail: "a locked proposal can't change its contents", chainId: 2, latest: 100 + lib.MaxRootBuildHeightLag + 1, rcBuildHeight: 100, lockedReproposal: true},
 		{name: "own root", detail: "own root chains aren't checked", chainId: 1, latest: 110, rcBuildHeight: 0},
+		{name: "before the upgrade", detail: "nothing is checked until the pinned root height is enabled", chainId: 2, latest: 110, rcBuildHeight: 0, disabled: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			r := newRootHeightTestChain(t, test.chainId, 1, test.latest)
 			r.commit(100, 100)
+			if test.disabled {
+				r.disableUpgrade()
+			}
 			err := r.c.CheckRootBuildHeight(test.rcBuildHeight, test.lockedReproposal)
 			require.Equal(t, test.expectErr, err != nil, test.detail)
 		})
@@ -241,17 +267,22 @@ func TestCheckActiveRootHeight(t *testing.T) {
 		detail     string
 		record     uint64
 		rootHeight uint64
+		disabled   bool
 		expectErr  bool
 	}{
 		{name: "pinned committee", detail: "signed by the pinned committee", record: 103, rootHeight: 103},
 		{name: "newer committee", detail: "a newer committee is accepted", record: 103, rootHeight: 110},
 		{name: "older committee", detail: "an older committee than the pinned one is rejected", record: 103, rootHeight: 102, expectErr: true},
 		{name: "not pinned", detail: "without a record nothing is enforced", record: 0, rootHeight: 1},
+		{name: "before the upgrade", detail: "nothing is enforced until the pinned root height is enabled", record: 103, rootHeight: 102, disabled: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			r := newRootHeightTestChain(t, 2, 1, 110)
 			r.commit(100, test.record)
+			if test.disabled {
+				r.disableUpgrade()
+			}
 			err := r.c.CheckActiveRootHeight(&lib.QuorumCertificate{Header: &lib.View{RootHeight: test.rootHeight}})
 			require.Equal(t, test.expectErr, err != nil, test.detail)
 		})
@@ -265,16 +296,21 @@ func TestUpdateRootChainInfoReset(t *testing.T) {
 		detail        string
 		chainId       uint64
 		lastValidator *lib.ConsensusValidators
+		disabled      bool
 		expectReset   bool
 		expectNewComm bool
 	}{
 		{name: "nested", detail: "root updates never reset a nested chain's bft", chainId: 2, lastValidator: validators},
 		{name: "nested bootstrap", detail: "a newly formed committee still kicks off consensus", chainId: 2, lastValidator: nil, expectReset: true},
 		{name: "own root", detail: "own root chains keep resetting on their own updates", chainId: 1, lastValidator: validators, expectReset: true, expectNewComm: true},
+		{name: "nested before the upgrade", detail: "nested chains reset on root updates until the pinned root height is enabled", chainId: 2, lastValidator: validators, disabled: true, expectReset: true, expectNewComm: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			r := newRootHeightTestChain(t, test.chainId, 1, 110)
+			if test.disabled {
+				r.disableUpgrade()
+			}
 			r.c.Mempool = &Mempool{}
 			r.c.Consensus = &bft.BFT{ResetBFT: make(chan bft.ResetBFT, 1)}
 			r.c.UpdateRootChainInfo(&lib.RootChainInfo{

@@ -24,7 +24,9 @@ func (c *Controller) NewCertificateResults(
 	rewardsStartTime := time.Now()
 	results = c.CalculateRewardRecipients(fsm, block.BlockHeader.ProposerAddress, rcBuildHeight)
 	// record the root height this block was built on, it pins the committee for the next height
-	results.RootBuildHeight = rcBuildHeight
+	if pinnedRootHeightEnabled(fsm) {
+		results.RootBuildHeight = rcBuildHeight
+	}
 	rewardsDuration := time.Since(rewardsStartTime)
 	if c.Metrics != nil {
 		c.Metrics.CertResultsRewards.Observe(rewardsDuration.Seconds())
