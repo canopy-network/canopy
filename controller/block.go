@@ -78,6 +78,8 @@ func (c *Controller) ListenForBlock() {
 			if !c.Syncing().Load() {
 				// gossip the block to our peers
 				c.GossipBlock(qc, sender, blockMessage.Time)
+				// a new block may pin a new committee, update the must connects before the next height
+				c.UpdateActiveMustConnect(nil)
 				// signal a reset to the bft module
 				c.Consensus.ResetBFT <- bft.ResetBFT{StartTime: time.UnixMicro(int64(blockMessage.Time))}
 			}

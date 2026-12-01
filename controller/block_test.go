@@ -13,6 +13,7 @@ import (
 	"github.com/canopy-network/canopy/fsm"
 	"github.com/canopy-network/canopy/lib"
 	"github.com/canopy-network/canopy/lib/crypto"
+	"github.com/canopy-network/canopy/p2p"
 	"github.com/canopy-network/canopy/store"
 )
 
@@ -72,14 +73,20 @@ func newFailGetStateMachine(t *testing.T) *fsm.StateMachine {
 
 // Root height tests below
 
-// testRCManager is a minimal root chain manager that only reports the latest root height
+// testRCManager is a minimal root chain manager that reports the latest root height and committees by root height
 type testRCManager struct {
 	lib.RCManagerI
-	height uint64
+	height     uint64
+	committees map[uint64]*lib.ConsensusValidators
 }
 
 // GetHeight() returns the configured latest root height
 func (t *testRCManager) GetHeight(_ uint64) uint64 { return t.height }
+
+// GetValidatorSet() returns the configured committee at a root height, sharing it between calls like a cache does
+func (t *testRCManager) GetValidatorSet(_, _, rootHeight uint64) (lib.ValidatorSet, lib.ErrorI) {
+	return lib.ValidatorSet{ValidatorSet: t.committees[rootHeight]}, nil
+}
 
 // rootHeightTestChain is a minimal committed chain used to exercise the active root height logic
 type rootHeightTestChain struct {
@@ -322,6 +329,76 @@ func TestUpdateRootChainInfoReset(t *testing.T) {
 			require.Equal(t, test.expectReset, len(r.c.Consensus.ResetBFT) == 1, test.detail)
 			if test.expectReset {
 				require.Equal(t, test.expectNewComm, (<-r.c.Consensus.ResetBFT).IsRootChainUpdate, test.detail)
+			}
+		})
+	}
+}
+
+func TestUpdateActiveMustConnect(t *testing.T) {
+	self := []byte("self")
+	// must connects are only sent when self is a member of the committee
+	newCommittee := func(netAddress string) *lib.ConsensusValidators {
+		return &lib.ConsensusValidators{ValidatorSet: []*lib.ConsensusValidator{
+			{PublicKey: self, NetAddress: "tcp://self", VotingPower: 1},
+			{PublicKey: []byte(netAddress), NetAddress: netAddress, VotingPower: 1},
+		}}
+	}
+	tests := []struct {
+		name     string
+		detail   string
+		build    func(r *rootHeightTestChain)
+		latest   *lib.ConsensusValidators
+		expected string
+	}{
+		{
+			name:     "pinned",
+			detail:   "the must connects follow the pinned committee, not the latest one",
+			build:    func(r *rootHeightTestChain) { r.commit(100, 103) },
+			latest:   newCommittee("tcp://latest"),
+			expected: "tcp://pinned",
+		},
+		{
+			name:     "not pinned",
+			detail:   "without a record the latest committee is the active one",
+			build:    func(r *rootHeightTestChain) {},
+			latest:   newCommittee("tcp://latest"),
+			expected: "tcp://latest",
+		},
+		{
+			name:   "not pinned without latest",
+			detail: "after a block, an unpinned committee is left to the root updates",
+			build:  func(r *rootHeightTestChain) {},
+		},
+		{
+			name:   "before the upgrade",
+			detail: "after a block, nothing changes until the pinned root height is enabled",
+			build: func(r *rootHeightTestChain) {
+				r.commit(100, 103)
+				r.disableUpgrade()
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := newRootHeightTestChain(t, 2, 1, 110)
+			r.rc.committees = map[uint64]*lib.ConsensusValidators{103: newCommittee("tcp://pinned")}
+			r.c.PublicKey = self
+			r.c.P2P = &p2p.P2P{MustConnectsReceiver: make(chan []*lib.PeerAddress, 2)}
+			test.build(r)
+			// update twice, a shared committee must resolve to the same address every time
+			r.c.UpdateActiveMustConnect(test.latest)
+			r.c.UpdateActiveMustConnect(test.latest)
+			if test.expected == "" {
+				require.Empty(t, r.c.P2P.MustConnectsReceiver, test.detail)
+				return
+			}
+			expected := test.expected
+			require.NoError(t, lib.ResolveAndReplacePort(&expected, r.c.Config.ChainId))
+			require.Len(t, r.c.P2P.MustConnectsReceiver, 2, test.detail)
+			for range 2 {
+				mustConnects := <-r.c.P2P.MustConnectsReceiver
+				require.Len(t, mustConnects, 2, test.detail)
+				require.Equal(t, expected, mustConnects[1].NetAddress, test.detail)
 			}
 		})
 	}

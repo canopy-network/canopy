@@ -132,7 +132,7 @@ func (c *Controller) Start() {
 				}
 				resetProposalConfig()
 				// update the peer 'must connect'
-				c.UpdateP2PMustConnect(rootChainInfo.ValidatorSet)
+				c.UpdateActiveMustConnect(rootChainInfo.ValidatorSet)
 				// exit the loop
 				break
 			}
@@ -222,7 +222,7 @@ func (c *Controller) UpdateRootChainInfo(info *lib.RootChainInfo) {
 	// once the pinned root height is enabled, nested chains don't reset: the committee is pinned by the
 	// last committed block, so root updates are only cached and never interrupt a round in progress
 	// update the peer 'must connect'
-	c.UpdateP2PMustConnect(info.ValidatorSet)
+	c.UpdateActiveMustConnect(info.ValidatorSet)
 }
 
 // LoadCommittee() gets the ValidatorSet that is authorized to come to Consensus agreement on the Proposal for a specific height/chainId
