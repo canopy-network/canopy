@@ -147,9 +147,13 @@ func (r *rootHeightTestChain) setRootChainId(rootChainId uint64) {
 // disableUpgrade() sets the protocol version of the block being built to the current one, where the pinned root height isn't active yet
 func (r *rootHeightTestChain) disableUpgrade() {
 	r.t.Helper()
+	// TODO: once CurrentProtocolVersion is 3, remove this check and use fsm.PinnedRootHeightProtocolVersion-1 below,
+	// otherwise these cases would run with the pinned root height enabled
 	require.Less(r.t, uint64(fsm.CurrentProtocolVersion), uint64(fsm.PinnedRootHeightProtocolVersion))
 	consParams, err := r.c.FSM.GetParamsCons()
 	require.NoError(r.t, err)
+	// TODO: Use this intead once CurrentProtocolVersion is 3, see above
+	// consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.PinnedRootHeightProtocolVersion-1)
 	consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.CurrentProtocolVersion)
 	require.NoError(r.t, r.c.FSM.SetParamsCons(consParams))
 }
