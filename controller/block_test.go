@@ -144,17 +144,12 @@ func (r *rootHeightTestChain) setRootChainId(rootChainId uint64) {
 	require.NoError(r.t, r.c.FSM.SetParamsCons(consParams))
 }
 
-// disableUpgrade() sets the protocol version of the block being built to the current one, where the pinned root height isn't active yet
+// disableUpgrade() sets the chain to the version before root height pinning.
 func (r *rootHeightTestChain) disableUpgrade() {
 	r.t.Helper()
-	// TODO: once CurrentProtocolVersion is 3, remove this check and use fsm.PinnedRootHeightProtocolVersion-1 below,
-	// otherwise these cases would run with the pinned root height enabled
-	require.Less(r.t, uint64(fsm.CurrentProtocolVersion), uint64(fsm.PinnedRootHeightProtocolVersion))
 	consParams, err := r.c.FSM.GetParamsCons()
 	require.NoError(r.t, err)
-	// TODO: Use this intead once CurrentProtocolVersion is 3, see above
-	// consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.PinnedRootHeightProtocolVersion-1)
-	consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.CurrentProtocolVersion)
+	consParams.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.PinnedRootHeightProtocolVersion-1)
 	require.NoError(r.t, r.c.FSM.SetParamsCons(consParams))
 }
 
@@ -282,7 +277,7 @@ func TestCheckActiveRootHeight(t *testing.T) {
 		expectErr  bool
 	}{
 		{name: "pinned committee", detail: "signed by the pinned committee", record: 103, rootHeight: 103},
-		{name: "newer committee", detail: "a newer committee is accepted", record: 103, rootHeight: 110},
+		{name: "newer committee", detail: "a newer committee than the pinned one is rejected", record: 103, rootHeight: 110, expectErr: true},
 		{name: "older committee", detail: "an older committee than the pinned one is rejected", record: 103, rootHeight: 102, expectErr: true},
 		{name: "not pinned", detail: "without a record nothing is enforced", record: 0, rootHeight: 1},
 		{name: "before the upgrade", detail: "nothing is enforced until the pinned root height is enabled", record: 103, rootHeight: 102, disabled: true},
@@ -298,6 +293,24 @@ func TestCheckActiveRootHeight(t *testing.T) {
 			require.Equal(t, test.expectErr, err != nil, test.detail)
 		})
 	}
+}
+
+func TestPinnedCommitteeHandoff(t *testing.T) {
+	r := newRootHeightTestChain(t, 2, 1, 110)
+	r.commit(100, 103)
+	require.NoError(t, r.c.FSM.CheckProtocolVersion())
+
+	current := &lib.QuorumCertificate{Header: &lib.View{RootHeight: 103}}
+	next := &lib.QuorumCertificate{Header: &lib.View{RootHeight: 110}}
+	require.NoError(t, r.c.CheckActiveRootHeight(current))
+	require.Equal(t, lib.ErrWrongRootHeight(), r.c.CheckActiveRootHeight(next))
+
+	r.commit(103, 110)
+	height, pinned := r.c.ActiveRootHeight()
+	require.True(t, pinned)
+	require.Equal(t, uint64(110), height)
+	require.NoError(t, r.c.CheckActiveRootHeight(next))
+	require.Equal(t, lib.ErrWrongRootHeight(), r.c.CheckActiveRootHeight(current))
 }
 
 func TestUpdateRootChainInfoReset(t *testing.T) {

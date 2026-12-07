@@ -643,7 +643,7 @@ func (c *Controller) handlePeerBlock(msg *lib.BlockMessage, syncing, verifyQC bo
 		// exit with error
 		return nil, err
 	}
-	// ensure the certificate was signed by the pinned committee (or a newer one)
+	// ensure the certificate uses the pinned signing height, if one applies
 	if err = c.CheckActiveRootHeight(qc); err != nil {
 		// exit with error
 		return nil, err

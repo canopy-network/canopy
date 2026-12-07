@@ -163,7 +163,7 @@ type CertificateResult struct {
 	// without it the nested chain cannot sync from scratch because it no longer has access to the dex batch
 	RootDexBatch *DexBatch `protobuf:"bytes,7,opt,name=root_dex_batch,json=rootDexBatch,proto3" json:"rootDexBatch"` // @gotags: json:"rootDexBatch"
 	// root_build_height: the root chain height this block was built on
-	// the committee of this root height (or newer) decides the next height of a nested chain
+	// the next nested block uses the committee at the greater of this height and the certificate's signing root height
 	RootBuildHeight uint64 `protobuf:"varint,8,opt,name=root_build_height,json=rootBuildHeight,proto3" json:"rootBuildHeight"` // @gotags: json:"rootBuildHeight"
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache

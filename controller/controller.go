@@ -569,7 +569,7 @@ func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64, lockedReproposal
 	return nil
 }
 
-// CheckActiveRootHeight() ensures a certificate was signed by the pinned committee or a newer one
+// CheckActiveRootHeight() requires the certificate's signing height to match the active pin.
 // NOTE: uses only committed data, so live and syncing nodes evaluate it identically
 func (c *Controller) CheckActiveRootHeight(qc *lib.QuorumCertificate) lib.ErrorI {
 	// own root chains aren't pinned, and nothing is pinned before the upgrade
@@ -581,7 +581,7 @@ func (c *Controller) CheckActiveRootHeight(qc *lib.QuorumCertificate) lib.ErrorI
 	if !ok {
 		return nil
 	}
-	if qc.Header.RootHeight < max(recorded, lastRootHeight) {
+	if qc.Header.RootHeight != max(recorded, lastRootHeight) {
 		return lib.ErrWrongRootHeight()
 	}
 	return nil

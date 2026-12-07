@@ -64,7 +64,7 @@ message CertificateResult {
   // without it the nested chain cannot sync from scratch because it no longer has access to the dex batch
   DexBatch root_dex_batch = 7; // @gotags: json:"rootDexBatch"
   // root_build_height: the root chain height this block was built on
-  // the committee of this root height (or newer) decides the next height of a nested chain
+  // the next nested block uses the committee at the greater of this height and the certificate's signing root height
   uint64 root_build_height = 8; // @gotags: json:"rootBuildHeight"
 }
 

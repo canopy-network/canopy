@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	CurrentProtocolVersion = 2
+	CurrentProtocolVersion = 3
 	// PinnedRootHeightProtocolVersion is the protocol version where nested chains pin the committee of the next height
 	// to the root build height recorded by the last committed block, instead of resetting on every root chain update
 	PinnedRootHeightProtocolVersion = 3
