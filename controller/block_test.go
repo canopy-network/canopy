@@ -235,33 +235,29 @@ func TestActiveRootHeight(t *testing.T) {
 
 func TestCheckRootBuildHeight(t *testing.T) {
 	tests := []struct {
-		name             string
-		detail           string
-		chainId          uint64
-		latest           uint64
-		rcBuildHeight    uint64
-		lockedReproposal bool
-		disabled         bool
-		expectErr        bool
+		name          string
+		detail        string
+		chainId       uint64
+		rcBuildHeight uint64
+		disabled      bool
+		expectErr     bool
 	}{
-		{name: "valid", detail: "between the record and the latest root height", chainId: 2, latest: 110, rcBuildHeight: 105},
-		{name: "equal to the record", detail: "the record may stay the same", chainId: 2, latest: 110, rcBuildHeight: 100},
-		{name: "zero", detail: "an empty root build height can't pin a committee", chainId: 2, latest: 110, rcBuildHeight: 0, expectErr: true},
-		{name: "backwards", detail: "the record must never go backwards", chainId: 2, latest: 110, rcBuildHeight: 99, expectErr: true},
-		{name: "ahead of replica", detail: "the replica can't load a committee it doesn't know", chainId: 2, latest: 110, rcBuildHeight: 111, expectErr: true},
-		{name: "too stale", detail: "lagging more than the maximum delays rotation", chainId: 2, latest: 100 + lib.MaxRootBuildHeightLag + 1, rcBuildHeight: 100, expectErr: true},
-		{name: "stale locked reproposal", detail: "a locked proposal can't change its contents", chainId: 2, latest: 100 + lib.MaxRootBuildHeightLag + 1, rcBuildHeight: 100, lockedReproposal: true},
-		{name: "own root", detail: "own root chains aren't checked", chainId: 1, latest: 110, rcBuildHeight: 0},
-		{name: "before the upgrade", detail: "nothing is checked until the pinned root height is enabled", chainId: 2, latest: 110, rcBuildHeight: 0, disabled: true},
+		{name: "delayed proposal", detail: "a valid build height is still accepted after the root advances more than 20 blocks", chainId: 2, rcBuildHeight: 105},
+		{name: "equal to the record", detail: "the record may stay the same", chainId: 2, rcBuildHeight: 100},
+		{name: "zero", detail: "an empty root build height can't pin a committee", chainId: 2, rcBuildHeight: 0, expectErr: true},
+		{name: "backwards", detail: "the record must never go backwards", chainId: 2, rcBuildHeight: 99, expectErr: true},
+		{name: "ahead of replica", detail: "the replica can't load a committee it doesn't know", chainId: 2, rcBuildHeight: 151, expectErr: true},
+		{name: "own root", detail: "own root chains aren't checked", chainId: 1, rcBuildHeight: 0},
+		{name: "before the upgrade", detail: "nothing is checked until the pinned root height is enabled", chainId: 2, rcBuildHeight: 0, disabled: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			r := newRootHeightTestChain(t, test.chainId, 1, test.latest)
+			r := newRootHeightTestChain(t, test.chainId, 1, 150)
 			r.commit(100, 100)
 			if test.disabled {
 				r.disableUpgrade()
 			}
-			err := r.c.CheckRootBuildHeight(test.rcBuildHeight, test.lockedReproposal)
+			err := r.c.CheckRootBuildHeight(test.rcBuildHeight)
 			require.Equal(t, test.expectErr, err != nil, test.detail)
 		})
 	}

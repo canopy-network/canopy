@@ -544,26 +544,16 @@ func (c *Controller) ActiveRootHeight() (rootHeight uint64, pinned bool) {
 
 // CheckRootBuildHeight() validates the root build height of a proposal before voting for it
 // NOTE: these are local voting rules, block validity on replay only depends on committed data
-func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64, lockedReproposal bool) lib.ErrorI {
+func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64) lib.ErrorI {
 	// own root chains build on their own height, and nothing is pinned before the upgrade
 	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
 		return nil
 	}
-	// the next committee must be pinned to an actual root height
-	if rcBuildHeight == 0 {
+	// A proposal may use any known root height at or above the committed record.
+	if rcBuildHeight == 0 || rcBuildHeight > c.RootChainHeight() {
 		return lib.ErrInvalidRCBuildHeight()
 	}
-	// the recorded root build height must never go backwards
 	if recorded, _, ok := c.lastRootBuildHeight(); ok && rcBuildHeight < recorded {
-		return lib.ErrInvalidRCBuildHeight()
-	}
-	latest := c.RootChainHeight()
-	// the committee of the recorded root height must be loadable by this replica
-	if rcBuildHeight > latest {
-		return lib.ErrInvalidRCBuildHeight()
-	}
-	// prevent stale root heights from delaying committee rotation, a locked proposal can't change its contents
-	if !lockedReproposal && rcBuildHeight+lib.MaxRootBuildHeightLag < latest {
 		return lib.ErrInvalidRCBuildHeight()
 	}
 	return nil

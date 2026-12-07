@@ -397,7 +397,7 @@ func (b *BFT) StartProposeVotePhase() {
 		return
 	}
 	// ensure the build height is valid to pin the committee of the next height
-	if err = b.CheckRootBuildHeight(msg.RcBuildHeight, b.isLockedReproposal(msg)); err != nil {
+	if err = b.CheckRootBuildHeight(msg.RcBuildHeight); err != nil {
 		b.log.Errorf("Root build height %d rejected: %s", msg.RcBuildHeight, err.Error())
 		b.RoundInterrupt()
 		return
@@ -783,15 +783,6 @@ func (b *BFT) SafeNode(msg *Message) lib.ErrorI {
 	return ErrFailedSafeNodePredicate()
 }
 
-// isLockedReproposal() returns true if the proposal re-proposes the block this replica is locked on
-// NOTE: SafeNode() already ensured the message's HighQC justifies its proposal
-func (b *BFT) isLockedReproposal(msg *Message) bool {
-	if b.HighQC == nil || msg.HighQc == nil {
-		return false
-	}
-	return bytes.Equal(b.HighQC.BlockHash, msg.HighQc.BlockHash) && bytes.Equal(b.HighQC.ResultsHash, msg.HighQc.ResultsHash)
-}
-
 // SetTimerForNextPhase() calculates the wait time for a specific phase/Round, resets the Phase wait timer
 func (b *BFT) SetTimerForNextPhase(processTime time.Duration) {
 	waitTime := b.WaitTime(b.Phase, b.Round)
@@ -1027,7 +1018,7 @@ type (
 		// ActiveRootHeight returns the root height whose committee decides the current height and if it's pinned by committed data
 		ActiveRootHeight() (rootHeight uint64, pinned bool)
 		// CheckRootBuildHeight validates the root build height of a proposal before voting for it
-		CheckRootBuildHeight(rcBuildHeight uint64, lockedReproposal bool) lib.ErrorI
+		CheckRootBuildHeight(rcBuildHeight uint64) lib.ErrorI
 		// ProduceProposal() as a Leader, create a Proposal in the form of a block and certificate results
 		ProduceProposal(be *ByzantineEvidence, vdf *crypto.VDF) (rcBuildHeight uint64, block []byte, results *lib.CertificateResult, err lib.ErrorI)
 		// ValidateCertificate() as a Replica, validates the leader proposal
