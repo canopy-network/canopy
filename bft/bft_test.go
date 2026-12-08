@@ -2,11 +2,12 @@ package bft
 
 import (
 	"bytes"
+	"testing"
+	"time"
+
 	"github.com/canopy-network/canopy/lib"
 	"github.com/canopy-network/canopy/lib/crypto"
 	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 const (

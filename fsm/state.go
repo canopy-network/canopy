@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	CurrentProtocolVersion         = 2
-	slowApplyTransactionsThreshold = 2 * time.Second
+	CurrentProtocolVersion = 3
+	// PinnedRootHeightProtocolVersion is the protocol version where nested chains pin the committee of the next height
+	// to the root build height recorded by the last committed block, instead of resetting on every root chain update
+	PinnedRootHeightProtocolVersion = 3
+	slowApplyTransactionsThreshold  = 2 * time.Second
 	// defaultPluginStateReadLimit bounds plugin range reads when no explicit limit is provided.
 	defaultPluginStateReadLimit uint64 = 5000
 )
