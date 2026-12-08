@@ -96,6 +96,7 @@ func TestAddVote(t *testing.T) {
 
 func TestAddVoteAttachments(t *testing.T) {
 	consensus := newTestConsensus(t, ElectionVote, 4)
+	consensus.bft.Config.ProposerMode = lib.ProposerModeVRF
 	consensus.bft.Config.RunVDF = true
 	newVote := func(i int, vdf *crypto.VDF) *Message {
 		return &Message{

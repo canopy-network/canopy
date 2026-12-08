@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/canopy-network/canopy/lib"
@@ -67,6 +68,19 @@ func TestLegacyVRFProposerModePreservesElection(t *testing.T) {
 	c.bft.StartRound()
 	require.Equal(t, Election, c.bft.Phase)
 	c.bft.PhaseTimer.Stop()
+}
+
+func TestFastModeDisablesVDF(t *testing.T) {
+	c := newTestConsensus(t, Propose, 1)
+	config := lib.DefaultConfig()
+	config.ProposerMode = lib.ProposerModeStakeWeightedRoundRobin
+	b, err := New(config, c.valKeys[0], 1, 1, c.cont, config.RunVDF, nil, lib.NewDefaultLogger())
+	require.NoError(t, err)
+	require.Nil(t, b.VDFService)
+	require.NoError(t, b.RunVDF(nil)) // disabled generation skips the seed lookup
+	vote := &Message{Qc: &QC{Header: &lib.View{Phase: ElectionVote}}, Vdf: &crypto.VDF{Iterations: 1}}
+	require.NoError(t, b.handleHighQCVDFAndEvidence(vote))
+	require.Empty(t, b.VDFCache)
 }
 
 // TestRoundDeadlinesAreTimestampAnchoredAndBackOff() verifies anchored deadlines and round backoff.
@@ -899,6 +913,17 @@ func TestRoundInterrupt(t *testing.T) {
 			"round interrupt must not overwrite the configured pacemaker window")
 		require.Equal(t, 123*time.Millisecond, c.bft.WaitTime(RoundInterrupt, c.bft.Round))
 	}
+}
+
+func TestRoundInterruptDefaultRetryDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newTestConsensus(t, Propose, 3)
+		c.cont.sendToReplicasChan = make(chan lib.Signable, 1)
+		c.bft.roundDeadline = time.Now()
+		c.bft.RoundInterrupt()
+		require.Len(t, c.cont.sendToReplicasChan, 1)
+		require.Equal(t, 250*time.Millisecond, (<-c.bft.PhaseTimer.C).Sub(c.bft.roundDeadline))
+	})
 }
 
 func TestPacemaker(t *testing.T) {

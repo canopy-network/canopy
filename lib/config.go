@@ -72,7 +72,7 @@ type MainConfig struct {
 	ChainId             uint64                 `json:"chainId"`                // the identifier of this particular chain within a single 'network id'
 	SleepUntil          uint64                 `json:"sleepUntil"`             // allows coordinated 'wake-ups' for genesis or chain halt events
 	RootChain           []RootChain            `json:"rootChain"`              // a list of the root chain(s) a node could connect to as dictated by the governance parameter 'RootChainId'
-	RunVDF              bool                   `json:"runVDF"`                 // whether the node should run a Verifiable Delay Function to help secure the network against Long-Range-Attacks
+	RunVDF              bool                   `json:"runVDF"`                 // run the Verifiable Delay Function for long-range protection in VRF proposer mode
 	Headless            bool                   `json:"headless"`               // turn off the web wallet and block explorer 'web' front ends
 	AutoUpdate          bool                   `json:"autoUpdate"`             // check for new versions of software each X time
 	AutoUpdateRepoOwner string                 `json:"autoUpdateRepoOwner"`    // GitHub repo owner for core auto-updates (e.g., "canopy-network")

@@ -78,8 +78,13 @@ const ProposalVoteApproveListRoundLimit uint64 = 3
 func New(c lib.Config, valKey crypto.PrivateKeyI, rootHeight, height uint64, con Controller, vdfEnabled bool, m *lib.Metrics, l lib.LoggerI) (*BFT, lib.ErrorI) {
 	// determine if using a Verifiable Delay Function for long-range-attack protection
 	var vdf *lib.VDFService
+	c.RunVDF = c.RunVDF && vdfEnabled
+	if c.RunVDF && c.ConsensusConfig.UsesDeterministicProposers() {
+		l.Info("Fast BFT skips the VDF election exchange; disabling VDF")
+		c.RunVDF = false
+	}
 	// calculate the targetTime from commitProcess and set the VDF
-	if vdfEnabled {
+	if c.RunVDF {
 		vdfTargetTime := time.Duration(float64(c.BlockTimeMS())*BlockTimeToVDFTargetCoefficient) * time.Millisecond
 		vdf = lib.NewVDFService(vdfTargetTime, l)
 	}
@@ -782,7 +787,7 @@ func (b *BFT) RoundInterrupt() {
 	})
 	if deterministic {
 		// Re-broadcast while waiting for a timeout quorum; this timer never advances the round by itself.
-		b.SetWaitTimers(time.Duration(b.Config.RoundInterruptTimeoutMS) * time.Millisecond)
+		b.SetWaitTimers(b.WaitTime(RoundInterrupt, b.Round))
 	}
 }
 
@@ -1279,7 +1284,6 @@ func (b *BFT) SelfIsValidator() bool {
 // RunVDF() runs the verifiable delay service
 func (b *BFT) RunVDF(seed []byte) (err lib.ErrorI) {
 	if !b.Config.RunVDF {
-		b.log.Infof("VDF disabled")
 		return
 	}
 	// if the vdf seed is nil
