@@ -1006,7 +1006,8 @@ func TestRefreshRootChainInfoPublishesCommitteeSnapshotAtomically(t *testing.T) 
 
 	newValidators, _, _ := newTestValSet(t, 2)
 	newCommitteeData := &lib.CommitteeData{LastRootHeightUpdated: 8}
-	c.cont.rootHeight = 8
+	c.cont.rootHeight = 12
+	c.cont.pinnedRootHeight = 8
 	c.cont.valSet[lib.CanopyChainId] = newValidators
 	c.cont.committeeData = newCommitteeData
 

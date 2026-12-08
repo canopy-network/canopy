@@ -491,6 +491,7 @@ type testController struct {
 	sendToReplicasChan  chan lib.Signable
 
 	rootHeight           uint64
+	pinnedRootHeight     uint64
 	committeeData        *lib.CommitteeData
 	loadCommitteeErr     lib.ErrorI
 	loadCommitteeDataErr lib.ErrorI
@@ -590,6 +591,13 @@ func (t *testController) LoadCommitteeData() (*lib.CommitteeData, lib.ErrorI) {
 	return &lib.CommitteeData{}, nil
 }
 func (t *testController) RootChainHeight() uint64 { return t.rootHeight }
+func (t *testController) ActiveRootHeight() (uint64, bool) {
+	if t.pinnedRootHeight != 0 {
+		return t.pinnedRootHeight, true
+	}
+	return t.RootChainHeight(), false
+}
+func (t *testController) CheckRootBuildHeight(_ uint64) lib.ErrorI { return nil }
 func (t *testController) LoadLastProposers(_ uint64) (*lib.Proposers, lib.ErrorI) {
 	return t.proposers, nil
 }

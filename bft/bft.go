@@ -294,7 +294,7 @@ func (b *BFT) HandlePhase() {
 	}
 	// if not a validator, wait until the next block to check if became a validator
 	if !b.SelfIsValidator() {
-		b.log.Info("Not currently a validator, waiting for a new block")
+		b.log.Infof("Not in the committee for active root height %d, waiting for a new block", b.RootHeight)
 		stopTimers()
 		return
 	}
@@ -516,6 +516,12 @@ func (b *BFT) StartProposeVotePhase() {
 	// ensure the build height isn't too old
 	if msg.RcBuildHeight < b.CommitteeData.LastRootHeightUpdated {
 		b.log.Error(lib.ErrInvalidRCBuildHeight().Error())
+		b.RoundInterrupt()
+		return
+	}
+	// ensure the build height is valid to pin the committee of the next height
+	if err = b.CheckRootBuildHeight(msg.RcBuildHeight); err != nil {
+		b.log.Errorf("Root build height %d rejected: %s", msg.RcBuildHeight, err.Error())
 		b.RoundInterrupt()
 		return
 	}
@@ -1073,11 +1079,11 @@ func (b *BFT) SendNewView() {
 	})
 }
 
-// RefreshRootChainInfo() updates the cached root chain info with the latest known
+// RefreshRootChainInfo() updates the cached root chain info with the active (pinned) root height
 func (b *BFT) RefreshRootChainInfo() {
 	// Target-chain height is independent of the root-chain committee snapshot.
 	b.Height = b.Controller.ChainHeight()
-	rootHeight := b.Controller.RootChainHeight()
+	rootHeight, _ := b.Controller.ActiveRootHeight()
 	// Load the full root-chain snapshot before publishing it so a transient RPC failure cannot erase or mislabel the last authenticated snapshot.
 	validatorSet, err := b.Controller.LoadCommittee(b.LoadRootChainId(b.Height), rootHeight)
 	if err != nil {
@@ -1376,6 +1382,10 @@ type (
 		ChainHeight() uint64
 		// RootChainHeight returns the height of the root-chain
 		RootChainHeight() uint64
+		// ActiveRootHeight returns the root height whose committee decides the current height and if it's pinned by committed data
+		ActiveRootHeight() (rootHeight uint64, pinned bool)
+		// CheckRootBuildHeight validates the root build height of a proposal before voting for it
+		CheckRootBuildHeight(rcBuildHeight uint64) lib.ErrorI
 		// ProduceProposal() as a Leader, create a Proposal in the form of a block and certificate results
 		ProduceProposal(be *ByzantineEvidence, vdf *crypto.VDF) (rcBuildHeight uint64, block []byte, results *lib.CertificateResult, err lib.ErrorI)
 		// ValidateCertificate() as a Replica, validates the leader proposal
