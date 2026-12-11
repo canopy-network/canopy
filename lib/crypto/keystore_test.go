@@ -255,3 +255,37 @@ func TestKeystoreDeleteKeyWithOpts(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "key not found")
 }
+
+func TestKeystoreRejectsInvalidKdfParamsWithoutPanic(t *testing.T) {
+	password := []byte("password")
+	private, err := NewBLS12381PrivateKey()
+	require.NoError(t, err)
+	pubBytes := private.PublicKey().Bytes()
+	addr := private.PublicKey().Address().String()
+
+	// EncryptPrivateKeyWithParams must return an error rather than panicking inside argon2.Key.
+	_, err = EncryptPrivateKeyWithParams(pubBytes, private.Bytes(), password, addr, 0, DefaultKdfMemoryKB, DefaultKdfThreads)
+	require.Error(t, err)
+	_, err = EncryptPrivateKeyWithParams(pubBytes, private.Bytes(), password, addr, DefaultKdfTime, 0, DefaultKdfThreads)
+	require.Error(t, err)
+	_, err = EncryptPrivateKeyWithParams(pubBytes, private.Bytes(), password, addr, DefaultKdfTime, DefaultKdfMemoryKB, 0)
+	require.Error(t, err)
+
+	// DecryptPrivateKey with partial/malformed KDF params must return an error rather than panicking.
+	epk, err := EncryptPrivateKey(pubBytes, private.Bytes(), password, addr)
+	require.NoError(t, err)
+
+	partialZeroTime := *epk
+	partialZeroTime.KdfTime = 0
+	partialZeroTime.KdfMemoryKB = DefaultKdfMemoryKB
+	partialZeroTime.KdfThreads = DefaultKdfThreads
+	_, err = DecryptPrivateKey(&partialZeroTime, password)
+	require.Error(t, err)
+
+	partialZeroThreads := *epk
+	partialZeroThreads.KdfTime = DefaultKdfTime
+	partialZeroThreads.KdfMemoryKB = DefaultKdfMemoryKB
+	partialZeroThreads.KdfThreads = 0
+	_, err = DecryptPrivateKey(&partialZeroThreads, password)
+	require.Error(t, err)
+}
