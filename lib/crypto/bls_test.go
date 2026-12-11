@@ -229,3 +229,35 @@ func TestBLSRejectsPointAtInfinity(t *testing.T) {
 	_, err = NewMultiBLSFromPublicKey(encoded)
 	require.Error(t, err)
 }
+
+func TestMultiBLSBoundsChecks(t *testing.T) {
+	makeMultiKey := func(n int) MultiPublicKeyI {
+		t.Helper()
+		points := make([]kyber.Point, n)
+		for i := range points {
+			k, err := NewBLS12381PrivateKey()
+			require.NoError(t, err)
+			points[i], err = BytesToBLS12381Point(k.PublicKey().Bytes())
+			require.NoError(t, err)
+		}
+		mk, err := NewMultiBLSFromPoints(points, nil)
+		require.NoError(t, err)
+		return mk
+	}
+
+	// Non-multiple-of-8 key count: index == len(keys) must return an error rather than reading a padding bit.
+	mk3 := makeMultiKey(3)
+	_, err := mk3.SignerEnabledAt(3)
+	require.Error(t, err)
+	_, err = mk3.SignerEnabledAt(-1)
+	require.Error(t, err)
+
+	// Multiple-of-8 key count: index == len(keys) must return an error rather than panicking on mask[1].
+	mk8 := makeMultiKey(8)
+	_, err = mk8.SignerEnabledAt(8)
+	require.Error(t, err)
+
+	// AddSigner must return an error rather than panicking on out-of-range indices.
+	require.Error(t, mk3.AddSigner([]byte("sig"), -1))
+	require.Error(t, mk3.AddSigner([]byte("sig"), 3))
+}
