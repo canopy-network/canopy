@@ -429,8 +429,14 @@ func (b *BLS12381MultiPublicKey) AggregateSignatures() ([]byte, error) {
 // AddSigner() adds a signature to the list to later be aggregated.
 // The index refers to the preserved internal signer order, not the canonicalized order used by Address().
 func (b *BLS12381MultiPublicKey) AddSigner(signature []byte, index int) error {
+	if index < 0 || index >= len(b.signatures) {
+		return errors.New("invalid signer index")
+	}
+	if err := b.mask.SetBit(index, true); err != nil {
+		return err
+	}
 	b.signatures[index] = signature
-	return b.mask.SetBit(index, true)
+	return nil
 }
 
 // Reset() clears the mask and signature fields of the MultiPublicKey for reuse
@@ -503,7 +509,7 @@ func (b *BLS12381MultiPublicKey) PubKeys() [][]byte {
 // indicates they did not
 func (b *BLS12381MultiPublicKey) Bitmap() []byte { return b.mask.Mask() }
 func (b *BLS12381MultiPublicKey) SignerEnabledAt(i int) (bool, error) {
-	if i > len(b.PublicKeys()) || i < 0 {
+	if i >= len(b.PublicKeys()) || i < 0 {
 		return false, errors.New("invalid bitmap index")
 	}
 	mask := b.Bitmap()
