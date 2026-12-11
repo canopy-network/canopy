@@ -255,3 +255,39 @@ func TestKeystoreDeleteKeyWithOpts(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "key not found")
 }
+
+func TestKeystoreImportDuplicateNicknamePreservesExistingMapping(t *testing.T) {
+	password := "password"
+	keyA, err := NewBLS12381PrivateKey()
+	require.NoError(t, err)
+	keyB, err := NewBLS12381PrivateKey()
+	require.NoError(t, err)
+
+	ks := NewKeystoreInMemory()
+	addrA, err := ks.ImportRaw(keyA.Bytes(), password, ImportRawOpts{Nickname: "alice"})
+	require.NoError(t, err)
+	addrB, err := ks.ImportRaw(keyB.Bytes(), password, ImportRawOpts{Nickname: "bob"})
+	require.NoError(t, err)
+
+	encA, err := EncryptPrivateKey(keyA.PublicKey().Bytes(), keyA.Bytes(), []byte(password), addrA)
+	require.NoError(t, err)
+
+	// Attempting to re-import keyA with keyB's nickname must fail without corrupting keyA's existing nickname mapping.
+	err = ks.Import(encA, ImportOpts{
+		Address:  keyA.PublicKey().Address().Bytes(),
+		Nickname: "bob",
+	})
+	require.ErrorContains(t, err, "nickname already used")
+
+	// Existing mappings for both keys must remain intact.
+	require.Equal(t, addrA, ks.NicknameMap["alice"])
+	require.Equal(t, addrB, ks.NicknameMap["bob"])
+
+	gotA, err := ks.GetKeyGroup(password, GetKeyGroupOpts{Nickname: "alice"})
+	require.NoError(t, err)
+	require.EqualExportedValues(t, keyA, gotA.PrivateKey)
+
+	gotB, err := ks.GetKeyGroup(password, GetKeyGroupOpts{Nickname: "bob"})
+	require.NoError(t, err)
+	require.EqualExportedValues(t, keyB, gotB.PrivateKey)
+}
