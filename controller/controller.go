@@ -132,7 +132,7 @@ func (c *Controller) Start() {
 				}
 				resetProposalConfig()
 				// update the peer 'must connect'
-				c.UpdateP2PMustConnect(rootChainInfo.ValidatorSet)
+				c.UpdateActiveMustConnect(rootChainInfo.ValidatorSet)
 				// exit the loop
 				break
 			}
@@ -215,12 +215,14 @@ func (c *Controller) UpdateRootChainInfo(info *lib.RootChainInfo) {
 	if info.LastValidatorSet == nil || len(info.LastValidatorSet.ValidatorSet) == 0 {
 		// signal to reset consensus and start a new height
 		c.Consensus.ResetBFT <- bft.ResetBFT{IsRootChainUpdate: false, StartTime: timestamp}
-	} else {
+	} else if activeRootChainId == c.Config.ChainId || !pinnedRootHeightEnabled(c.FSM) {
 		// signal to reset consensus
 		c.Consensus.ResetBFT <- bft.ResetBFT{IsRootChainUpdate: true, StartTime: timestamp}
 	}
+	// once the pinned root height is enabled, nested chains don't reset: the committee is pinned by the
+	// last committed block, so root updates are only cached and never interrupt a round in progress
 	// update the peer 'must connect'
-	c.UpdateP2PMustConnect(info.ValidatorSet)
+	c.UpdateActiveMustConnect(info.ValidatorSet)
 }
 
 // LoadCommittee() gets the ValidatorSet that is authorized to come to Consensus agreement on the Proposal for a specific height/chainId
@@ -334,7 +336,7 @@ func (c *Controller) PluginConnectSync() {
 		c.log.Fatalf("Failed to accept plugin connection: %v", e)
 	}
 	// create plugin object
-	c.Plugin = lib.NewPlugin(conn, c.log, time.Duration(c.Config.PluginTimeoutMS)*time.Millisecond)
+	c.Plugin = lib.NewPlugin(conn, c.log, time.Duration(c.Config.PluginTimeoutMS)*time.Millisecond, c.Config.PluginConfig)
 	// register the detached, read-only query provider so plugins can serve custom RPC endpoints
 	c.Plugin.SetQueryProvider(&pluginQueryProvider{controller: c})
 	// set plugin in FSM and mempool FSM
@@ -348,26 +350,44 @@ type pluginQueryProvider struct {
 	controller *Controller
 }
 
-// QueryState() executes a read-only state read against a TimeMachine snapshot at the given height (0 = latest committed)
-func (p *pluginQueryProvider) QueryState(height uint64, request *lib.PluginStateReadRequest) (lib.PluginStateReadResponse, lib.ErrorI) {
+// QueryState() executes a read-only state read against a TimeMachine snapshot at the given height
+// (0 = latest committed). It also returns the snapshot's state commitment root and the concrete
+// height it resolved to, so merkle proofs requested in the read can be verified against them.
+func (p *pluginQueryProvider) QueryState(height uint64, request *lib.PluginStateReadRequest) (lib.PluginStateReadResponse, []byte, uint64, lib.ErrorI) {
 	// guard: a nil read request would nil-deref in StateRead()
 	if request == nil {
-		return lib.PluginStateReadResponse{}, lib.ErrNilPluginQueryRead()
+		return lib.PluginStateReadResponse{}, nil, 0, lib.ErrNilPluginQueryRead()
 	}
 	// create a read-only state snapshot at the requested height
 	sm, err := p.controller.FSM.TimeMachine(height)
 	if err != nil {
-		return lib.PluginStateReadResponse{}, lib.ErrTimeMachine(err)
+		return lib.PluginStateReadResponse{}, nil, 0, lib.ErrTimeMachine(err)
 	}
 	// at height 0 (fresh node, pre-first-commit) TimeMachine returns the LIVE FSM, not a snapshot;
 	// never read from — nor Discard() — the live consensus store
 	if sm == p.controller.FSM {
-		return lib.PluginStateReadResponse{}, lib.ErrNoCommittedState()
+		return lib.PluginStateReadResponse{}, nil, 0, lib.ErrNoCommittedState()
 	}
 	// ensure proper cleanup of the snapshot
 	defer sm.Discard()
-	// execute the read against the read-only state
-	return sm.StateRead(request)
+	// the snapshot store must support proofs/roots (TimeMachine returns a read-only lib.StoreI)
+	store, ok := sm.Store().(lib.StoreI)
+	if !ok {
+		return lib.PluginStateReadResponse{}, nil, 0, fsm.ErrWrongStoreType()
+	}
+	// compute the state root ONCE up front. This also initializes the sparse-merkle-tree, which is a
+	// prerequisite for GetProof() during the read below, and gives the client the root to verify against
+	root, err := store.Root()
+	if err != nil {
+		return lib.PluginStateReadResponse{}, nil, 0, err
+	}
+	// execute the read (which attaches per-key proofs for any key that requested one)
+	resp, err := sm.StateRead(request)
+	if err != nil {
+		return lib.PluginStateReadResponse{}, nil, 0, err
+	}
+	// the resolved height is the version the read-only snapshot is pinned to
+	return resp, root, store.Version(), nil
 }
 
 // resolvePluginCtlPath() locates the plugin control script from common startup locations
@@ -503,6 +523,90 @@ func (c *Controller) ResetFSM() { c.FSM.Reset() }
 func (c *Controller) RootChainHeight() uint64 {
 	chainId, _ := c.FSM.GetRootChainId()
 	return c.RCManager.GetHeight(chainId)
+}
+
+// ActiveRootHeight() returns the root height whose committee decides the height currently being built
+// pinned is false when no committed record applies and the latest known root height is used instead
+func (c *Controller) ActiveRootHeight() (rootHeight uint64, pinned bool) {
+	// own root chains use their own latest height, as root updates and new heights coincide
+	// before the upgrade, nested chains follow the latest root height as well
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
+		return c.RootChainHeight(), false
+	}
+	// get the root build height recorded by the last committed block
+	recorded, lastRootHeight, ok := c.lastRootBuildHeight()
+	if !ok {
+		return c.RootChainHeight(), false
+	}
+	// never go below the committee that signed the last block
+	return max(recorded, lastRootHeight), true
+}
+
+// CheckRootBuildHeight() validates the root build height of a proposal before voting for it
+// NOTE: these are local voting rules, block validity on replay only depends on committed data
+func (c *Controller) CheckRootBuildHeight(rcBuildHeight uint64) lib.ErrorI {
+	// own root chains build on their own height, and nothing is pinned before the upgrade
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
+		return nil
+	}
+	// A proposal may use any known root height at or above the committed record.
+	if rcBuildHeight == 0 || rcBuildHeight > c.RootChainHeight() {
+		return lib.ErrInvalidRCBuildHeight()
+	}
+	if recorded, _, ok := c.lastRootBuildHeight(); ok && rcBuildHeight < recorded {
+		return lib.ErrInvalidRCBuildHeight()
+	}
+	return nil
+}
+
+// CheckActiveRootHeight() requires the certificate's signing height to match the active pin.
+// NOTE: uses only committed data, so live and syncing nodes evaluate it identically
+func (c *Controller) CheckActiveRootHeight(qc *lib.QuorumCertificate) lib.ErrorI {
+	// own root chains aren't pinned, and nothing is pinned before the upgrade
+	if c.LoadIsOwnRoot() || !pinnedRootHeightEnabled(c.FSM) {
+		return nil
+	}
+	// only enforce when the last committed block recorded a root build height
+	recorded, lastRootHeight, ok := c.lastRootBuildHeight()
+	if !ok {
+		return nil
+	}
+	if qc.Header.RootHeight != max(recorded, lastRootHeight) {
+		return lib.ErrWrongRootHeight()
+	}
+	return nil
+}
+
+// pinnedRootHeightEnabled() returns true if the protocol upgrade that pins nested chain committees is active
+// for the height the state machine is building
+func pinnedRootHeightEnabled(sm *fsm.StateMachine) bool {
+	return sm.IsFeatureEnabled(fsm.PinnedRootHeightProtocolVersion)
+}
+
+// lastRootBuildHeight() returns the root build height recorded by the last committed block and the root height that signed it
+// ok is false at genesis, for blocks without a record (pre-upgrade) and when the root chain changed since the last block
+func (c *Controller) lastRootBuildHeight() (recorded, lastRootHeight uint64, ok bool) {
+	// the height currently being built
+	height := c.FSM.Height()
+	// no committed block to read from
+	if height <= 1 {
+		return
+	}
+	// heights of different root chains aren't comparable, ignore the record after a root chain switch
+	if c.LoadRootChainId(height) != c.LoadRootChainId(height-1) {
+		return
+	}
+	// load the last committed certificate
+	lastQC, err := c.FSM.LoadCertificate(height - 1)
+	if err != nil {
+		c.log.Errorf("Unable to load the last certificate for the active root height: %s", err.Error())
+		return
+	}
+	// blocks committed before the root build height existed carry no record
+	if lastQC == nil || lastQC.Header == nil || lastQC.Results.GetRootBuildHeight() == 0 {
+		return
+	}
+	return lastQC.Results.GetRootBuildHeight(), lastQC.Header.RootHeight, true
 }
 
 // ChainHeight() returns the height of this target chain

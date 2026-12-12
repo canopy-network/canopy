@@ -115,6 +115,8 @@ func (c *Controller) Sync() {
 		case <-limiter.TimeToReset():
 			limiter.Reset()
 		case <-requestTicker.C:
+			// Remove timed-out requests before attempting to refill the queue
+			c.applyTimeouts(queue)
 			// Get current chain height
 			fsmHeight := c.FSM.Height()
 			// Get an updated list of available peers
@@ -151,8 +153,6 @@ func (c *Controller) Sync() {
 				maxHeight, minVDFIterations = m, v
 				c.log.Debugf("Updated chain %d with max height: %d and iterations %d", c.Config.ChainId, maxHeight, minVDFIterations)
 			}
-			// Remove any block requests that have timed out
-			c.applyTimeouts(queue)
 		}
 	}
 	// Syncing complete
@@ -591,6 +591,25 @@ func (c *Controller) SendBlock(maxHeight, vdfIterations uint64, blockAndCert *li
 
 // INTERNAL HELPERS BELOW
 
+// UpdateActiveMustConnect() updates the p2p must connects with the committee deciding the height being built
+// latest is the latest root committee, used while the committee isn't pinned; nil skips the update in that case
+func (c *Controller) UpdateActiveMustConnect(latest *lib.ConsensusValidators) {
+	rootHeight, pinned := c.ActiveRootHeight()
+	if !pinned {
+		if latest != nil {
+			c.UpdateP2PMustConnect(latest)
+		}
+		return
+	}
+	// load the pinned committee, the one voting on the height being built
+	committee, err := c.LoadCommittee(c.LoadRootChainId(c.ChainHeight()), rootHeight)
+	if err != nil {
+		c.log.Errorf("Unable to load the active committee for the must connects: %s", err.Error())
+		return
+	}
+	c.UpdateP2PMustConnect(committee.ValidatorSet)
+}
+
 // UpdateP2PMustConnect() tells the P2P module which nodes are *required* to be connected to (usually fellow committee members or none if not in committee)
 func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	// handle empty validator set
@@ -602,8 +621,10 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	mustConnects, selfIsValidator := make([]*lib.PeerAddress, 0), false
 	// for each member of the committee
 	for _, member := range v.ValidatorSet {
+		// resolve the port on a copy, the validator set may be shared with the cached committees
+		netAddress := member.NetAddress
 		// if an error occurred
-		if err := lib.ResolveAndReplacePort(&member.NetAddress, c.Config.ChainId); err != nil {
+		if err := lib.ResolveAndReplacePort(&netAddress, c.Config.ChainId); err != nil {
 			// log the error
 			c.log.Error(err.Error())
 			// exit
@@ -617,7 +638,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 		// create the peer object and add it to the list
 		mustConnects = append(mustConnects, &lib.PeerAddress{
 			PublicKey:  member.PublicKey,
-			NetAddress: member.NetAddress,
+			NetAddress: netAddress,
 			PeerMeta:   &lib.PeerMeta{NetworkId: c.Config.NetworkID, ChainId: c.Config.ChainId},
 		})
 	}
@@ -627,7 +648,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	// if this node 'is validator'
 	if selfIsValidator {
 		// log the must connect update
-		c.log.Info("Self IS a validator 👍")
+		c.log.Info("Self IS in the active committee 👍")
 		gossip := c.Config.GossipThreshold > 0 && lenMustConnects >= int(c.Config.GossipThreshold)
 		c.P2P.SetGossipMode(gossip)
 		// on gossip, explicitly rely on the dial peers for new peer connections
@@ -639,7 +660,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 		// send the list to the p2p module
 		c.P2P.MustConnectsReceiver <- mustConnects
 	} else {
-		c.log.Info("Self IS NOT a validator 👎")
+		c.log.Info("Self IS NOT in the active committee 👎")
 	}
 }
 
@@ -764,6 +785,8 @@ func (c *Controller) finishSyncing() {
 	c.Mempool.L.Unlock()
 	// set the startup block metric (block height when first sync completed)
 	c.Metrics.SetStartupBlock(c.FSM.Height())
+	// connect to the committee pinned by the synced blocks
+	c.UpdateActiveMustConnect(nil)
 	// signal a reset of bft for the chain
 	c.Consensus.ResetBFT <- bft.ResetBFT{StartTime: c.LoadLastCommitTime(c.FSM.Height())}
 	// set syncing to false
