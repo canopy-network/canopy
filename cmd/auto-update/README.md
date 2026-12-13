@@ -21,17 +21,16 @@ The auto-update package provides a robust mechanism to:
    - Creates communication channels for process coordination
 
 2. **Version Check and Update Detection**
-   - Every 30 minutes, the system queries GitHub's API for the latest release
+   - When auto-update is enabled, check GitHub at startup and schedule the next check after the current check completes (30 minutes by default)
    - Compares the current version with the latest release
    - If a new version is found, sets a flag to prevent concurrent updates
    - The system identifies the appropriate platform-specific binary for the current OS/architecture
 
 3. **Update Process**
    - When a new version is detected, the system:
-     1. Downloads the new binary while maintaining exclusive access
-     2. Replaces the existing binary with proper permissions
-     3. Adds a random delay (1-30 minutes) to prevent update storms
-     4. Sets an update-in-progress flag to manage the update state
+     1. Downloads the new binary into the persistent data directory
+     2. Adds a random delay (1–30 minutes by default) before stopping a running process
+     3. Stops the running process and starts the updated binary
 
 4. **Process Management**
    - The system maintains two main goroutines:
@@ -60,8 +59,8 @@ The auto-update package provides a robust mechanism to:
    - Sets up binary path
 
 2. **Update Check Loop**
-   - Runs every 30 minutes
-   - Fetches latest release from GitHub
+   - Runs at startup when enabled, then waits 30 minutes by default after each completed check
+   - Fetches the latest release from GitHub
    - Compares versions
    - Triggers update if needed
 
