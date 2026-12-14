@@ -394,7 +394,7 @@ func NewConfigFromFile(filepath string) (Config, error) {
 	return c, nil
 }
 
-// RestrictedAddresses were populated from OFAC's 2026-08-28 SDN.XML: https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML
+// RestrictedAddresses were populated from OFAC's 2026-12-10 SDN.XML: https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML
 var RestrictedAddresses = map[string]struct{}{
 	"0330070fd38ec3bb94f58fa55d40368271e9e54a": {},
 	"038989cbb1710c72b9920dc4fa529158f463e72c": {},
@@ -405,6 +405,7 @@ var RestrictedAddresses = map[string]struct{}{
 	"098b716b8aaf21512996dc57eb0615e2383e2f96": {},
 	"0ee5067b06776a89ccc7dc8ee369984ad7db5e06": {},
 	"12de548f79a50d2bd05481c8515c1ef5183666a9": {},
+	"12ea80238c7d805d003ce793594e92d84a6f4e8d": {},
 	"14779cec0b117d5194c750c55ea1f42086631964": {},
 	"175d44451403edf28469df03a9280c1197adb92c": {},
 	"1967d8af5bd86a497fb3dd7899a020e47560daaf": {},
@@ -453,6 +454,7 @@ var RestrictedAddresses = map[string]struct{}{
 	"6fac4d18c912343bf86fa7049364dd4e424ab9c0": {},
 	"72a5843cc08275c8171e582972aa4fda8c397b2a": {},
 	"747afb5c7a7fc34b547cd0fdebf9b91759c5a52b": {},
+	"761edd5e4546229a0bd35ae99b4d3d01cf4a3510": {},
 	"76ea76ca4eb727f18956ab93445a94c5280412b9": {},
 	"797d7ae72ebddcdea2a346c1834e04d1f8df102b": {},
 	"7ced75026204ac29c34bea98905d4c949f27361e": {},
@@ -504,6 +506,7 @@ var RestrictedAddresses = map[string]struct{}{
 	"e1d865c3d669dcc8c57c8d023140cb204e672ee4": {},
 	"e1e4c5e5ed8f03ae61b581e2def126025f2b9401": {},
 	"e3d35f68383732649669aa990832e017340dbca5": {},
+	"e4c9a7f68b1eba4508f54f07f7378847318dd1a3": {},
 	"e7aa314c77f4233c18c6cc84384a9247c0cf367b": {},
 	"e950dc316b836e4eefb8308bf32bf7c72a1358ff": {},
 	"eb507efa9ee692a4c774ad1de9f3cb26fc459da3": {},
