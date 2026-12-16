@@ -189,6 +189,9 @@ var _ lib.MessageI = &MessageEditStake{} // interface enforcement
 
 // Check() validates the Message structure
 func (x *MessageEditStake) Check() lib.ErrorI {
+	if len(x.OperatorPub) != 0 && len(x.OperatorPub) != crypto.FNDSA1024PubKeySize {
+		return ErrPublicKeySize()
+	}
 	if err := checkAddress(x.Address); err != nil {
 		return err
 	}
@@ -211,6 +214,7 @@ func (x *MessageEditStake) Recipient() []byte { return nil }
 // MarshalJSON() is the json.Marshaller implementation for MessageEditStake
 func (x MessageEditStake) MarshalJSON() ([]byte, error) {
 	return json.Marshal(jsonMessageEditStake{
+		OperatorPub:   x.OperatorPub,
 		Address:       x.Address,
 		Amount:        x.Amount,
 		Committees:    x.Committees,
@@ -227,6 +231,7 @@ func (x *MessageEditStake) UnmarshalJSON(b []byte) (err error) {
 		return
 	}
 	*x = MessageEditStake{
+		OperatorPub:   j.OperatorPub,
 		Address:       j.Address,
 		Amount:        j.Amount,
 		Committees:    j.Committees,
@@ -238,6 +243,7 @@ func (x *MessageEditStake) UnmarshalJSON(b []byte) (err error) {
 }
 
 type jsonMessageEditStake struct {
+	OperatorPub   lib.HexBytes `json:"operatorPub,omitempty"`
 	Address       lib.HexBytes `json:"address"`
 	Amount        uint64       `json:"amount"`
 	Committees    []uint64     `json:"committees"`
@@ -1038,8 +1044,8 @@ func checkPubKey(publicKey []byte, delegate bool) lib.ErrorI {
 	}
 	// if actively participating in consensus
 	if !delegate {
-		// ensure the public key is a BLS key
-		if len(publicKey) != crypto.BLS12381PubKeySize {
+		// ensure the public key has the consensus key size
+		if crypto.ConsensusSignatureSize(publicKey) == 0 {
 			return ErrPublicKeySize()
 		}
 	}

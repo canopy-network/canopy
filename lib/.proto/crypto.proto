@@ -67,4 +67,6 @@ message MultiPublicKey {
   bytes bitmap = 2; // @gotags: json:"bitmap,omitempty"
   // threshold: minimum number of enabled signers required for verification; 0 disables threshold enforcement
   uint32 threshold = 3; // @gotags: json:"threshold,omitempty"
+  // individual_signatures: represents the signatures of the individual replicas
+  bool individual_signatures = 4; // consensus signature bundle
 }

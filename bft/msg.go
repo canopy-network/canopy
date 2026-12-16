@@ -311,7 +311,7 @@ func (b *BFT) CheckReplicaMessage(x *Message, params *validateMessageParams) lib
 	}
 	if x.Qc.Header.Phase == ElectionVote {
 		// ELECTION-VOTE Replica message
-		if len(x.Qc.ProposerKey) != crypto.BLS12381PubKeySize {
+		if crypto.ConsensusSignatureSize(x.Qc.ProposerKey) == 0 {
 			return lib.ErrInvalidSigner()
 		}
 	} else {
@@ -488,10 +488,11 @@ func checkSignatureBasic(signature *lib.Signature) lib.ErrorI {
 	if signature == nil || len(signature.PublicKey) == 0 || len(signature.Signature) == 0 {
 		return ErrPartialSignatureEmpty()
 	}
-	if len(signature.PublicKey) != crypto.BLS12381PubKeySize {
+	want := crypto.ConsensusSignatureSize(signature.PublicKey)
+	if want == 0 {
 		return ErrInvalidPublicKey()
 	}
-	if len(signature.Signature) != crypto.BLS12381SignatureSize {
+	if len(signature.Signature) != want {
 		return ErrInvalidSignatureLength()
 	}
 	return nil

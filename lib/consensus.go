@@ -32,11 +32,16 @@ func NewValidatorSet(validators *ConsensusValidators, delegate ...bool) (Validat
 	isDelegators := len(delegate) > 0 && delegate[0]
 	// define tracking variables
 	totalPower, count, pointList := uint64(0), uint64(0), make([]kyber.Point, 0)
+	var bundleKeys [][]byte
 	// iterate through the ValidatorSet to get the count, total power, and convert
 	// the public keys to 'points' on an elliptic curve for the BLS multikey
 	for _, v := range validators.ValidatorSet {
-		// if not a delegator set, convert the public key into a BLS point
-		if !isDelegators {
+		if v == nil {
+			return ValidatorSet{}, ErrPubKeyFromBytes(fmt.Errorf("nil validator"))
+		}
+		if !isDelegators && validators.IndividualSignatures {
+			bundleKeys = append(bundleKeys, v.PublicKey)
+		} else if !isDelegators {
 			// convert the public key into a BLS point
 			point, err := crypto.BytesToBLS12381Point(v.PublicKey)
 			// check for an error during the conversion
@@ -70,7 +75,11 @@ func NewValidatorSet(validators *ConsensusValidators, delegate ...bool) (Validat
 	// keys (in curve point format)
 	if !isDelegators {
 		var err error
-		multiPublicKey, err = crypto.NewMultiBLSFromPoints(pointList, nil)
+		if validators.IndividualSignatures {
+			multiPublicKey, err = crypto.NewConsensusSignatureBundle(bundleKeys)
+		} else {
+			multiPublicKey, err = crypto.NewMultiBLSFromPoints(pointList, nil)
+		}
 		if err != nil {
 			return ValidatorSet{}, ErrNewMultiPubKey(err)
 		}
@@ -100,16 +109,17 @@ func (vs *ValidatorSet) GetValidatorAndIdx(targetPublicKey []byte) (val *Consens
 		// exit with error
 		return nil, 0, ErrInvalidValidatorIndex()
 	}
-	// for each validator in the set
-	for i, v := range vs.ValidatorSet.ValidatorSet {
-		// if the public key is equal to the target
-		if bytes.Equal(v.PublicKey, targetPublicKey) {
-			// exit with the validator and the index
-			return v, i, nil
-		}
+	if idx := vs.ValidatorSet.IndexOf(targetPublicKey); idx >= 0 {
+		return vs.ValidatorSet.ValidatorSet[idx], idx, nil
 	}
-	// exit with 'not found' error
 	return nil, 0, ErrValidatorNotInSet(targetPublicKey)
+}
+
+// IndexOf returns the committee index for a public key, or -1 if it is absent.
+func (x *ConsensusValidators) IndexOf(publicKey []byte) int {
+	return slices.IndexFunc(x.GetValidatorSet(), func(v *ConsensusValidator) bool {
+		return v != nil && bytes.Equal(v.PublicKey, publicKey)
+	})
 }
 
 // RootChainClient executes 'on-demand' calls to the root-chain
@@ -137,14 +147,21 @@ func (x *AggregateSignature) CheckBasic() ErrorI {
 		return ErrEmptyAggregateSignature()
 	}
 	// ensure the signature bytes are the proper size
-	if len(x.Signature) != crypto.BLS12381SignatureSize {
-		// exit with signature size error
+	if len(x.Signature) < crypto.BLS12381SignatureSize {
 		return ErrInvalidAggrSignatureLength()
 	}
-	// ensure the bitmap is not empty
 	if len(x.Bitmap) == 0 {
-		// exit with empty bitmap error
 		return ErrEmptySignerBitmap()
+	}
+	// Historical BDN certificates have one aggregate. For individual signatures
+	// the exact layout is checked against the authenticated committee in Check.
+	if len(x.Signature) != crypto.BLS12381SignatureSize {
+		count := uint64(crypto.BitmapSignerCount(x.Bitmap))
+		length := uint64(len(x.Signature))
+		base := count * crypto.BLS12381SignatureSize
+		if length < base || length > count*crypto.FNDSA1024SignatureSize || (length-base)%(crypto.FNDSA1024SignatureSize-crypto.BLS12381SignatureSize) != 0 {
+			return ErrInvalidAggrSignatureLength()
+		}
 	}
 	// exit
 	return nil
@@ -398,6 +415,9 @@ func (x *ConsensusValidators) Root() ([]byte, ErrorI) {
 		}
 		// add the bytes to the list
 		valBytesList = append(valBytesList, validatorBytes)
+	}
+	if x.IndividualSignatures {
+		valBytesList = append(valBytesList, []byte("canopy/individual-consensus-signatures/v4"))
 	}
 	// convert the list to a merkle tree and extract the root
 	root, _, err := MerkleTree(valBytesList)

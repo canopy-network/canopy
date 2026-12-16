@@ -2,6 +2,7 @@ package fsm
 
 import (
 	"bytes"
+	"errors"
 	"time"
 
 	"github.com/canopy-network/canopy/lib"
@@ -82,17 +83,22 @@ func (s *StateMachine) HandleMessageStake(msg *MessageStake) lib.ErrorI {
 	if e != nil {
 		return ErrInvalidPublicKey(e)
 	}
-	// the public key must be a BLS public key to be a validator in order to participate in consensus for efficient signature aggregation
-	if !msg.Delegate {
+	// active validators must use the consensus signature scheme
+	_, quantum := publicKey.(*crypto.FNDSA1024PublicKey)
+	if s.IsFeatureEnabled(QuantumOperatorVersion) {
+		if !quantum {
+			return ErrPublicKeySize()
+		}
+	} else if !msg.Delegate {
 		if _, ok := publicKey.(*crypto.BLS12381PublicKey); !ok {
-			return ErrInvalidPublicKey(e)
+			return ErrPublicKeySize()
 		}
 	}
 	// check the net address of the message
 	if err := CheckNetAddress(msg.NetAddress, msg.Delegate); err != nil {
 		return err
 	}
-	// extract the address from the BLS public key
+	// extract the address from the public key
 	address := publicKey.Address()
 	// check if validator exists in state
 	exists, err := s.GetValidatorExists(address)
@@ -176,6 +182,17 @@ func (s *StateMachine) HandleMessageEditStake(msg *MessageEditStake) lib.ErrorI 
 	if !bytes.Equal(val.Output, msg.OutputAddress) && !bytes.Equal(val.Output, msg.Signer) {
 		return ErrUnauthorizedTx()
 	}
+	if len(msg.OperatorPub) != 0 {
+		if !bytes.Equal(val.Address, msg.Signer) {
+			return ErrUnauthorizedTx()
+		}
+		if !s.IsFeatureEnabled(QuantumOperatorVersion) {
+			return ErrInvalidProtocolVersion()
+		}
+		if err = s.rotateQuantumOperator(val, msg); err != nil {
+			return err
+		}
+	}
 	// calculate the amount to add (if any)
 	var amountToAdd uint64
 	// handle the various cases depending on the 'new' stake amount
@@ -194,18 +211,44 @@ func (s *StateMachine) HandleMessageEditStake(msg *MessageEditStake) lib.ErrorI 
 		return err
 	}
 	// update validator the validator's stake
-	return s.UpdateValidatorStake(&Validator{
-		Address:         val.Address,
-		PublicKey:       val.PublicKey,
-		NetAddress:      msg.NetAddress,
-		StakedAmount:    val.StakedAmount,
-		Committees:      val.Committees,
-		MaxPausedHeight: val.MaxPausedHeight,
-		UnstakingHeight: val.UnstakingHeight,
-		Output:          msg.OutputAddress,
-		Delegate:        val.Delegate,
-		Compound:        msg.Compound,
-	}, msg.Committees, amountToAdd)
+	val.NetAddress = msg.NetAddress
+	val.Output = msg.OutputAddress
+	val.Compound = msg.Compound
+	return s.UpdateValidatorStake(val, msg.Committees, amountToAdd)
+}
+
+func (s *StateMachine) rotateQuantumOperator(v *Validator, msg *MessageEditStake) lib.ErrorI {
+	if len(v.PublicKey) == crypto.FNDSA1024PubKeySize {
+		return ErrInvalidPublicKey(errors.New("operator already uses a quantum key"))
+	}
+	key, err := crypto.BytesToFNDSA1024PublicKey(msg.OperatorPub)
+	if err != nil {
+		return ErrInvalidPublicKey(err)
+	}
+	address := key.Address()
+	exists, e := s.GetValidatorExists(address)
+	if e != nil {
+		return e
+	}
+	if exists {
+		return ErrValidatorExists()
+	}
+
+	old := crypto.NewAddress(v.Address)
+	// Keep the scheduled pause expiration attached to the bonded stake.
+	if v.MaxPausedHeight != 0 {
+		if e = s.Delete(KeyForPaused(v.MaxPausedHeight, old)); e != nil {
+			return e
+		}
+		if e = s.Set(KeyForPaused(v.MaxPausedHeight, address), []byte{1}); e != nil {
+			return e
+		}
+	}
+	if e = s.Delete(KeyForValidator(old)); e != nil {
+		return e
+	}
+	v.Address, v.PublicKey = address.Bytes(), key.Bytes()
+	return nil
 }
 
 // HandleMessageUnstake() is the proper handler for an `Unstake` message

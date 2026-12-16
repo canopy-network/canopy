@@ -98,7 +98,7 @@ func TestUpdateParam(t *testing.T) {
 				space: "cons",
 				name:  ParamBlockSize,
 				value: &lib.UInt64Wrapper{
-					Value: lib.MaxBlockHeaderSize - 1,
+					Value: lib.LegacyMaxBlockHeaderSize - 1,
 				},
 			},
 			error: "invalid param: blockSize",

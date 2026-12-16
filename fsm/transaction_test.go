@@ -6,7 +6,6 @@ import (
 	"crypto/ecdsa"
 	"github.com/canopy-network/canopy/lib"
 	"github.com/canopy-network/canopy/lib/crypto"
-	"github.com/drand/kyber"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	ethCrypto "github.com/ethereum/go-ethereum/crypto"
@@ -398,6 +397,24 @@ func TestCheckTxAcceptsSerializedMultiBLSSigner(t *testing.T) {
 	require.Equal(t, recipient.Bytes(), gotMsg.ToAddress)
 }
 
+func TestApplyTransactionsRejectsAlternateFNDSAMultisig(t *testing.T) {
+	sm := newTestStateMachine(t)
+	require.NoError(t, sm.UpdateParam("fee", ParamSendFee, &lib.UInt64Wrapper{Value: 1}))
+	var signers []*crypto.KeyGroup
+	for range 3 {
+		key, err := crypto.NewFNDSA1024PrivateKey()
+		require.NoError(t, err)
+		signers = append(signers, crypto.NewKeyGroup(key))
+	}
+	address, _, ab, ac := newAlternateMultisigSendTransactions(t, sm, signers...)
+	require.NoError(t, sm.AccountAdd(address, 20))
+	results := new(lib.ApplyBlockResults)
+	require.NoError(t, sm.ApplyTransactions(context.Background(), [][]byte{ab, ac}, results, true))
+	require.Len(t, results.Results, 1)
+	require.Len(t, results.Failed, 1)
+	require.ErrorContains(t, results.Failed[0].Error, "is a duplicate")
+}
+
 func TestApplyTransactionsRejectsAlternateMultisigSignerSubsets(t *testing.T) {
 	t.Run("mempool selection records the alternate envelope as failed", func(t *testing.T) {
 		sm := newTestStateMachine(t)
@@ -448,21 +465,24 @@ func TestCheckTxRejectsIndexedMultisigIntentWithAlternateSignerSubset(t *testing
 func newAlternateMultisigSendTransactions(
 	t *testing.T,
 	sm StateMachine,
+	signers ...*crypto.KeyGroup,
 ) (address, recipient crypto.AddressI, txAB, txAC []byte) {
 	t.Helper()
-	signers := newTestKeyGroups(t, 3)
+	if len(signers) == 0 {
+		signers = newTestKeyGroups(t, 3)
+	}
 	sort.Slice(signers, func(i, j int) bool {
 		return bytes.Compare(signers[i].PublicKey.Bytes(), signers[j].PublicKey.Bytes()) < 0
 	})
-	points := make([]kyber.Point, len(signers))
+	keys := make([][]byte, len(signers))
 	for i, signer := range signers {
-		point, err := crypto.BytesToBLS12381Point(signer.PublicKey.Bytes())
-		require.NoError(t, err)
-		points[i] = point
+		keys[i] = signer.PublicKey.Bytes()
 	}
-
-	accountKey, err := crypto.NewAccountAuthMultiBLSFromPoints(points, nil, 2)
+	encoded, err := proto.Marshal(&crypto.MultiPublicKey{PublicKeys: keys, Threshold: 2, Bitmap: []byte{0}})
 	require.NoError(t, err)
+	pub, err := crypto.NewPublicKeyFromBytes(encoded)
+	require.NoError(t, err)
+	accountKey := pub.(crypto.MultiPublicKeyI)
 	address = accountKey.Address()
 	recipient = newTestAddress(t, 4)
 	msg := &MessageSend{
@@ -485,8 +505,7 @@ func newAlternateMultisigSendTransactions(
 	require.NoError(t, err)
 
 	makeEnvelope := func(indices ...int) []byte {
-		multiKey, keyErr := crypto.NewAccountAuthMultiBLSFromPoints(points, nil, 2)
-		require.NoError(t, keyErr)
+		multiKey := accountKey.Copy()
 		for _, index := range indices {
 			require.NoError(t, multiKey.AddSigner(signers[index].PrivateKey.Sign(signBytes), index))
 		}
@@ -756,6 +775,23 @@ func TestCheckSignatureRejectsThresholdZeroMultisig(t *testing.T) {
 	}
 	_, errI = (&StateMachine{}).CheckSignature(tx, [][]byte{publicKey.Address().Bytes()}, nil)
 	require.ErrorContains(t, errI, "invalid signature")
+}
+
+func TestConsensusFNDSAKeyCannotAuthorizeAnAccount(t *testing.T) {
+	key, err := crypto.NewFNDSA1024PrivateKey()
+	require.NoError(t, err)
+	multi, err := crypto.NewConsensusSignatureBundle([][]byte{key.PublicKey().Bytes()})
+	require.NoError(t, err)
+	tx := &lib.Transaction{Time: 1}
+	msg, e := tx.GetSignBytes()
+	require.NoError(t, e)
+	require.NoError(t, multi.AddSigner(key.Sign(msg), 0))
+	bundle, err := multi.AggregateSignatures()
+	require.NoError(t, err)
+	require.True(t, multi.VerifyBytes(msg, bundle))
+	tx.Signature = &lib.Signature{PublicKey: multi.Bytes(), Signature: bundle}
+	_, e = (&StateMachine{}).CheckSignature(tx, [][]byte{multi.Address().Bytes()}, nil)
+	require.ErrorContains(t, e, "invalid signature")
 }
 
 func TestCheckReplay(t *testing.T) {

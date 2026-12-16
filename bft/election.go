@@ -12,27 +12,9 @@ import (
 	"github.com/canopy-network/canopy/lib/crypto"
 )
 
-/*
-	ELECTION SORTITION:
-
-		1) Practical VRF: Hash(BLS.Signature(Last Proposers Addresses + Height + Round)): a cryptographic
-		function that produces a random output that can be publicly verified. In BFT, each participant in
-		the network uses their private key to create a digital signature against Sortition seed data which
-		may be publicly verified using their Public Key.
-
-		2) Linear stake weighted threshold: a mathematical function that creates a target value from the stake;
-		if the VRF output is below this threshold, the Validator is selected as a potential leader (Candidate)
-
-		3) Multi Candidate resolution: Replicas choose the lowest VRF out from all valid Candidates as the Leader
-
-		4) 0 candidate resolution: Stake-Weighted-Pseudorandom selection using a simple modulo over total stake
-		landing on a 'token index' over the list of Validators organized by their staked tokens
-
-	Pros of Election Sortition:
-	- protects against grinding attack (use of proposers addresses in the seed data)
-	- protects against proposer ddos (don't know who the leader is until the process begins)
-	- weights based on stake (fairly weighted using threshold)
-*/
+// In the election phase, each validator signs the view seed to prove participation.
+// Its publicly computable score is weighted by stake. A signer gets the same score
+// for every valid signature on that view.
 
 const (
 	vrfFloatPrec                    = uint(8 * (crypto.HashSize + 1)) // the precision of a float is set to the number of bits just larger than the hash size
@@ -61,10 +43,11 @@ type SortitionVerifyParams struct {
 	PublicKey          crypto.PublicKeyI // the public key of the peer
 }
 
-// Sortition() runs the VRF and uses the Hash(output) to determine if IsCandidate
+// Sortition computes the election score and signs the view seed.
 func Sortition(p *SortitionParams) (out []byte, vrf *lib.Signature, isCandidate bool) {
-	vrf = VRF(p.LastProposerAddresses, p.RootHeight, p.Height, p.Round, p.PrivateKey)
-	out, isCandidate = sortition(p.VotingPower, p.TotalPower, p.TotalValidators, vrf.Signature)
+	seed := lib.FormatInputIntoSeed(p.LastProposerAddresses, p.RootHeight, p.Height, p.Round)
+	vrf = signElectionSeed(seed, p.PrivateKey)
+	out, isCandidate = sortition(p.VotingPower, p.TotalPower, p.TotalValidators, seed, vrf.PublicKey, vrf.Signature)
 	return
 }
 
@@ -80,12 +63,17 @@ func VerifyCandidate(p *SortitionVerifyParams) (out []byte, isCandidate bool) {
 		return nil, false
 	}
 	// validate the Candidacy by running the IsCandidate function using the Candidate values
-	return sortition(p.VotingPower, p.TotalPower, p.TotalValidators, p.Signature)
+	return sortition(p.VotingPower, p.TotalPower, p.TotalValidators, msg, p.PublicKey.Bytes(), p.Signature)
 }
 
-// sortition() determines if IsCandidate using the hash of the VRF and calculates the expected candidates
-func sortition(votingPower, totalPower, totalValidators uint64, signature []byte) (out []byte, isCandidate bool) {
-	out = crypto.Hash(signature)
+// sortition checks the public score against the stake-weighted candidate threshold.
+func sortition(votingPower, totalPower, totalValidators uint64, seed, publicKey, signature []byte) (out []byte, isCandidate bool) {
+	// FN-DSA proofs are randomized. Bind the public score to the view and validator.
+	if len(publicKey) == crypto.BLS12381PubKeySize {
+		out = crypto.Hash(signature)
+	} else {
+		out = crypto.Hash(append(seed, publicKey...))
+	}
 	isCandidate = IsCandidate(votingPower, totalPower, expectedCandidates(totalValidators), out)
 	return
 }
@@ -183,19 +171,17 @@ func weightedRoundRobinPowerIndex(view *lib.View, totalPower uint64) uint64 {
 	return powerIndex
 }
 
-// VRF() 'Practical Verifiable Random Function': a function that given a secret key and a message, generates a unique random-looking number
-// along with a certificate that anyone can check to confirm that this number was produced correctly from that specific message, without revealing the private key or
-// how the number was made.
-// NOTE: Academically speaking, this is not a true VRF because BLS signatures are not perfectly uniformly distributed in the strictest mathematical sense.
-// The slight deviation from perfect uniformity does not significantly affect the security of BLS signatures are still considered secure and suitable
-// for applications like digital signatures, VRFs, and blockchain consensus mechanisms.
+// VRF signs the public election seed as a proof of participation.
 func VRF(lastNProposers [][]byte, rootHeight, height, round uint64, privateKey crypto.PrivateKeyI) *lib.Signature {
 	// generate the seed data that all Validators use during this View
 	vrfIn := lib.FormatInputIntoSeed(lastNProposers, rootHeight, height, round)
-	// sign it with the Private Key
+	return signElectionSeed(vrfIn, privateKey)
+}
+
+func signElectionSeed(seed []byte, privateKey crypto.PrivateKeyI) *lib.Signature {
 	return &lib.Signature{
 		PublicKey: privateKey.PublicKey().Bytes(),
-		Signature: privateKey.Sign(vrfIn), // BLS signatures provide non-malleability and uniqueness making them a good candidate for a Practical VRF
+		Signature: privateKey.Sign(seed),
 	}
 }
 

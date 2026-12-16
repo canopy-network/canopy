@@ -347,9 +347,10 @@ type MultiPublicKey struct {
 	// bitmap: identifies which multi_public_keys are included in the aggregate signature
 	Bitmap []byte `protobuf:"bytes,2,opt,name=bitmap,proto3" json:"bitmap,omitempty"` // @gotags: json:"bitmap,omitempty"
 	// threshold: minimum number of enabled signers required for verification; 0 disables threshold enforcement
-	Threshold     uint32 `protobuf:"varint,3,opt,name=threshold,proto3" json:"threshold,omitempty"` // @gotags: json:"threshold,omitempty"
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Threshold            uint32 `protobuf:"varint,3,opt,name=threshold,proto3" json:"threshold,omitempty"`                                                   // @gotags: json:"threshold,omitempty"
+	IndividualSignatures bool   `protobuf:"varint,4,opt,name=individual_signatures,json=individualSignatures,proto3" json:"individual_signatures,omitempty"` // consensus signature bundle
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *MultiPublicKey) Reset() {
@@ -403,6 +404,13 @@ func (x *MultiPublicKey) GetThreshold() uint32 {
 	return 0
 }
 
+func (x *MultiPublicKey) GetIndividualSignatures() bool {
+	if x != nil {
+		return x.IndividualSignatures
+	}
+	return false
+}
+
 var File_crypto_proto protoreflect.FileDescriptor
 
 const file_crypto_proto_rawDesc = "" +
@@ -424,12 +432,13 @@ const file_crypto_proto_rawDesc = "" +
 	"\x06output\x18\x02 \x01(\fR\x06output\x12\x1e\n" +
 	"\n" +
 	"iterations\x18\x03 \x01(\x04R\n" +
-	"iterations\"g\n" +
+	"iterations\"\x9c\x01\n" +
 	"\x0eMultiPublicKey\x12\x1f\n" +
 	"\vpublic_keys\x18\x01 \x03(\fR\n" +
 	"publicKeys\x12\x16\n" +
 	"\x06bitmap\x18\x02 \x01(\fR\x06bitmap\x12\x1c\n" +
-	"\tthreshold\x18\x03 \x01(\rR\tthresholdB-Z+github.com/canopy-network/canopy/lib/cryptob\x06proto3"
+	"\tthreshold\x18\x03 \x01(\rR\tthreshold\x123\n" +
+	"\x15individual_signatures\x18\x04 \x01(\bR\x14individualSignaturesB-Z+github.com/canopy-network/canopy/lib/cryptob\x06proto3"
 
 var (
 	file_crypto_proto_rawDescOnce sync.Once

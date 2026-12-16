@@ -655,8 +655,8 @@ func (c *Client) TxStake(addrOrNick AddrOrNickname, netAddr string, amt uint64, 
 	return c.txStake(addrOrNick, netAddr, amt, committees, output, delegate, earlyWithdrawal, signer, pwd, submit, false, optFee)
 }
 
-func (c *Client) TxEditStake(addrOrNick AddrOrNickname, netAddr string, amt uint64, committees, output string, signer AddrOrNickname, delegate, earlyWithdrawal bool, pwd string, submit bool, optFee uint64) (hash *string, tx json.RawMessage, e lib.ErrorI) {
-	return c.txStake(addrOrNick, netAddr, amt, committees, output, delegate, earlyWithdrawal, signer, pwd, submit, true, optFee)
+func (c *Client) TxEditStake(addrOrNick AddrOrNickname, netAddr string, amt uint64, committees, output string, signer AddrOrNickname, delegate, earlyWithdrawal bool, pwd string, submit bool, optFee uint64, operatorPub ...[]byte) (hash *string, tx json.RawMessage, e lib.ErrorI) {
+	return c.txStake(addrOrNick, netAddr, amt, committees, output, delegate, earlyWithdrawal, signer, pwd, submit, true, optFee, operatorPub...)
 }
 
 func (c *Client) TxUnstake(addrOrNick, signer AddrOrNickname, pwd string, submit bool, optFee uint64) (hash *string, tx json.RawMessage, e lib.ErrorI) {
@@ -1019,7 +1019,7 @@ func (c *Client) txAddress(route string, from, signer AddrOrNickname, pwd string
 	return c.transactionRequest(route, txReq, submit)
 }
 
-func (c *Client) txStake(from AddrOrNickname, netAddr string, amt uint64, committees, output string, delegate, earlyWithdrawal bool, signer AddrOrNickname, pwd string, submit, edit bool, optFee uint64) (hash *string, tx json.RawMessage, e lib.ErrorI) {
+func (c *Client) txStake(from AddrOrNickname, netAddr string, amt uint64, committees, output string, delegate, earlyWithdrawal bool, signer AddrOrNickname, pwd string, submit, edit bool, optFee uint64, operatorPub ...[]byte) (hash *string, tx json.RawMessage, e lib.ErrorI) {
 	txReq := txStake{
 		Fee:                  optFee,
 		Amount:               amt,
@@ -1034,6 +1034,9 @@ func (c *Client) txStake(from AddrOrNickname, netAddr string, amt uint64, commit
 	}
 	route := TxStakeRouteName
 	if edit {
+		if len(operatorPub) > 0 {
+			txReq.OperatorPub = operatorPub[0]
+		}
 		route = TxEditStakeRouteName
 	}
 

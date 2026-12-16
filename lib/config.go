@@ -25,7 +25,8 @@ const (
 
 const (
 	// FILE NAMES in the 'data directory'
-	ConfigFilePath    = "config.json"        // the file path for the node configuration
+	ConfigFilePath    = "config.json" // the file path for the node configuration
+	QuantumValKeyPath = "validator_key_quantum.json"
 	ValKeyPath        = "validator_key.json" // the file path for the node's private key
 	GenesisFilePath   = "genesis.json"       // the file path for the genesis (first block)
 	ProposalsFilePath = "proposals.json"     // the file path for governance proposal voting configuration
@@ -393,6 +394,9 @@ func DefaultStoreConfig() StoreConfig {
 
 // MEMPOOL CONFIG BELOW
 
+// A per-transaction floor lets existing nodes admit FN-DSA multisig envelopes.
+const minIndividualMaxTxSize = uint32(64 * units.Kilobyte)
+
 // MempoolConfig is the user configuration of the unconfirmed transaction pool
 type MempoolConfig struct {
 	MaxTotalBytes              uint64 `json:"maxTotalBytes"`              // maximum collective bytes in the pool
@@ -405,11 +409,11 @@ type MempoolConfig struct {
 // DefaultMempoolConfig() returns the developer created Mempool options
 func DefaultMempoolConfig() MempoolConfig {
 	return MempoolConfig{
-		MaxTotalBytes:              uint64(10 * units.MB),      // 10 MB max size
-		MaxTransactionCount:        5000,                       // 5000 max transactions
-		IndividualMaxTxSize:        uint32(4 * units.Kilobyte), // 4 KB max individual tx size
-		DropPercentage:             35,                         // drop 35% if limits are reached
-		LazyMempoolCheckFrequencyS: 2,                          // check every 2 seconds
+		MaxTotalBytes:              uint64(10 * units.MB), // 10 MB max size
+		MaxTransactionCount:        5000,                  // 5000 max transactions
+		IndividualMaxTxSize:        minIndividualMaxTxSize,
+		DropPercentage:             35, // drop 35% if limits are reached
+		LazyMempoolCheckFrequencyS: 2,  // check every 2 seconds
 	}
 }
 

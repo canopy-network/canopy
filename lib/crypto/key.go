@@ -92,6 +92,12 @@ type MultiPublicKeyI interface {
 	Reset()
 }
 
+// ThresholdMultiPublicKeyI exposes the account authorization policy on a multisig key.
+type ThresholdMultiPublicKeyI interface {
+	MultiPublicKeyI
+	Threshold() uint32
+}
+
 // NewPublicKeyFromString() creates a new PublicKeyI interface from a hex string
 func NewPublicKeyFromString(s string) (PublicKeyI, error) {
 	bz, err := hex.DecodeString(s)
@@ -104,6 +110,8 @@ func NewPublicKeyFromString(s string) (PublicKeyI, error) {
 // NewPublicKeyFromBytes() creates a new PublicKeyI interface from a byte slice
 func NewPublicKeyFromBytes(bz []byte) (PublicKeyI, error) {
 	switch len(bz) {
+	case FNDSA1024PubKeySize:
+		return BytesToFNDSA1024PublicKey(bz)
 	case Ed25519PubKeySize:
 		return BytesToED25519Public(bz), nil
 	case ETHSECP256K1PubKeySize, ETHSECP256K1PubKeySize + 1:
@@ -113,7 +121,7 @@ func NewPublicKeyFromBytes(bz []byte) (PublicKeyI, error) {
 	case BLS12381PubKeySize:
 		return BytesToBLS12381Public(bz)
 	}
-	multiKey, err := NewMultiBLSFromPublicKey(bz)
+	multiKey, err := decodeMultiPublicKey(bz, false)
 	if err != nil {
 		return nil, fmt.Errorf("unrecognized public key format")
 	}
@@ -147,6 +155,8 @@ func NewPrivateKeyFromBytes(bz []byte) (PrivateKeyI, error) {
 		//	return pk, nil
 		//}
 		return BytesToBLS12381PrivateKey(bz)
+	case FNDSA1024PrivKeySize:
+		return BytesToFNDSA1024PrivateKey(bz)
 	case Ed25519PrivKeySize:
 		return BytesToED25519Private(bz), nil
 	default:

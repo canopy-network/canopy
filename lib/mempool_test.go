@@ -77,19 +77,41 @@ func TestAddTransactionFeeOrdering(t *testing.T) {
 	}
 }
 
-func TestCertificateResultsMayExceedIndividualMaxTxSize(t *testing.T) {
-	sig := &Signature{PublicKey: newTestPublicKeyBytes(t), Signature: newTestPublicKeyBytes(t)}
-	msg, err := NewAny(sig)
+func TestMempoolIndividualSizeLimit(t *testing.T) {
+	config := DefaultMempoolConfig()
+	config.IndividualMaxTxSize = 4000 // persisted legacy config
+	pool := NewMempool(config)
+	msg, err := NewAny(&StringWrapper{})
 	require.NoError(t, err)
-	tx, err := Marshal(&Transaction{MessageType: "certificateResults", Msg: msg, Signature: sig,
-		CreatedHeight: 1, Time: uint64(time.Now().UnixMicro()), NetworkId: 1, ChainId: 1})
+	tx := &Transaction{MessageType: testMessageName, Msg: msg, Signature: &Signature{PublicKey: []byte{1}, Signature: []byte{1}},
+		CreatedHeight: 1, Time: 1, NetworkId: 1, ChainId: 1}
+	// Pad the payload to exercise the boundary on the complete serialized transaction.
+	tx.Msg.Value = make([]byte, minIndividualMaxTxSize)
+	raw, err := Marshal(tx)
 	require.NoError(t, err)
-	mempool := NewMempool(MempoolConfig{MaxTotalBytes: math.MaxUint64, MaxTransactionCount: 10,
-		IndividualMaxTxSize: 1, DropPercentage: 10})
+	excess := len(raw) - int(minIndividualMaxTxSize)
+	tx.Msg.Value = tx.Msg.Value[excess:]
+	raw, err = Marshal(tx)
+	require.NoError(t, err)
+	require.Len(t, raw, int(minIndividualMaxTxSize))
+	_, err = pool.AddTransactions(raw)
+	require.NoError(t, err)
 
-	_, err = mempool.AddTransactions(tx)
+	tx.Msg.Value = append(tx.Msg.Value, 0)
+	raw, err = Marshal(tx)
 	require.NoError(t, err)
-	require.Equal(t, 1, mempool.TxCount())
+	_, err = pool.AddTransactions(raw)
+	require.Equal(t, ErrMaxTxSize(), err)
+	config.IndividualMaxTxSize = uint32(len(raw))
+	_, err = NewMempool(config).AddTransactions(raw)
+	require.NoError(t, err)
+
+	tx.MessageType = "certificateResults"
+	raw, err = Marshal(tx)
+	require.NoError(t, err)
+	require.Greater(t, len(raw), int(minIndividualMaxTxSize))
+	_, err = pool.AddTransactions(raw)
+	require.NoError(t, err)
 }
 
 func TestRejectedBatchDoesNotChangeMempoolBytes(t *testing.T) {

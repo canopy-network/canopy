@@ -430,7 +430,7 @@ func TestGetMaxBlockSizeRejectsUnderflowConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	// Persist an invalid value directly to simulate malformed state from legacy/corrupt config.
-	cons.BlockSize = lib.MaxBlockHeaderSize - 1
+	cons.BlockSize = lib.LegacyMaxBlockHeaderSize - 1
 	require.NoError(t, sm.SetParamsCons(cons))
 
 	_, err = sm.GetMaxBlockSize()

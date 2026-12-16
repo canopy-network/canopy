@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	CurrentProtocolVersion = 3
+	QuantumOperatorVersion = 4
+	CurrentProtocolVersion = QuantumOperatorVersion
 	// PinnedRootHeightProtocolVersion is the protocol version where nested chains pin the committee of the next height
 	// to the root build height recorded by the last committed block, instead of resetting on every root chain update
 	PinnedRootHeightProtocolVersion = 3
@@ -175,7 +176,7 @@ func (s *StateMachine) ApplyBlock(ctx context.Context, b *lib.Block, allowOversi
 	r.AddEvent(events...)
 	// apply all Transactions in the block
 	applyTransactionsStartTime := time.Now()
-	if err = s.ApplyTransactions(ctx, b.Transactions, r, allowOversize); err != nil {
+	if err = s.ApplyTransactions(ctx, b.Transactions, r, allowOversize, b.BlockHeader.LastQuorumCertificate); err != nil {
 		return nil, nil, err
 	}
 	if s.Metrics != nil {
@@ -271,7 +272,7 @@ func (s *StateMachine) ApplyBlock(ctx context.Context, b *lib.Block, allowOversi
 // 3. Allows ephemeral 'oversize' transaction processing without applying 'oversize txn' changes to the state
 // 4. Returns the following for successful transactions within a block: <results, tx-list, root, count>
 // 5. Returns all transactions that failed during processing
-func (s *StateMachine) ApplyTransactions(ctx context.Context, txs [][]byte, r *lib.ApplyBlockResults, allowOversize bool) lib.ErrorI {
+func (s *StateMachine) ApplyTransactions(ctx context.Context, txs [][]byte, r *lib.ApplyBlockResults, allowOversize bool, lastQC ...*lib.QuorumCertificate) lib.ErrorI {
 	startTime := time.Now()
 	// use a map to check for 'same-block' duplicate transactions
 	deDuplicator := lib.NewDeDuplicator[string]()
@@ -281,7 +282,7 @@ func (s *StateMachine) ApplyTransactions(ctx context.Context, txs [][]byte, r *l
 	// use a batch verifier for signatures
 	batchVerifier := crypto.NewBatchVerifier()
 	// get the governance parameter for max block size
-	maxBlockSize, err := s.GetMaxBlockSize()
+	maxBlockSize, err := s.GetMaxBlockSize(lastQC...)
 	if err != nil {
 		return err
 	}
@@ -597,18 +598,29 @@ func (s *StateMachine) GetMaxValidators() (uint64, lib.ErrorI) {
 }
 
 // GetMaxBlockSize() returns the maximum size of a block
-func (s *StateMachine) GetMaxBlockSize() (uint64, lib.ErrorI) {
+func (s *StateMachine) GetMaxBlockSize(lastQC ...*lib.QuorumCertificate) (uint64, lib.ErrorI) {
 	// get the parameters for the consensus space from state
 	consParams, err := s.GetParamsCons()
 	if err != nil {
 		return 0, err
 	}
-	// fail closed on malformed persisted config to avoid uint64 underflow.
-	if consParams.BlockSize < lib.MaxBlockHeaderSize {
+	version, err := consParams.ParseProtocolVersion()
+	if err != nil {
+		return 0, err
+	}
+	reserve := uint64(lib.LegacyMaxBlockHeaderSize)
+	quantum := version.enabledAt(QuantumOperatorVersion, s.Height())
+	if quantum {
+		reserve = lib.MaxBlockHeaderSize
+	}
+	if consParams.BlockSize < reserve {
 		return 0, ErrInvalidParam(ParamBlockSize)
 	}
-	// return the max block size
-	return consParams.BlockSize - lib.MaxBlockHeaderSize, nil
+	if quantum && len(lastQC) > 0 {
+		reserve = max(reserve, lib.BlockHeaderSizeWithQC(lastQC[0]))
+	}
+	// A large preceding certificate can consume the entire transaction budget.
+	return consParams.BlockSize - min(consParams.BlockSize, reserve), nil
 }
 
 // LoadRootChainInfo() returns the 'need-to-know' information for a nested chain

@@ -124,11 +124,15 @@ var _ ParamSpace = &ConsensusParams{}
 
 // Check() validates the consensus params
 func (x *ConsensusParams) Check() lib.ErrorI {
-	if x.BlockSize < lib.MaxBlockHeaderSize {
+	if x.BlockSize < lib.LegacyMaxBlockHeaderSize {
 		return ErrInvalidParam(ParamBlockSize)
 	}
-	if _, err := x.ParseProtocolVersion(); err != nil {
+	version, err := x.ParseProtocolVersion()
+	if err != nil {
 		return err
+	}
+	if version.Version >= QuantumOperatorVersion && x.BlockSize < lib.MaxBlockHeaderSize {
+		return ErrInvalidParam(ParamBlockSize)
 	}
 	return nil
 }

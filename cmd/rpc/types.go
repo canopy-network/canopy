@@ -265,6 +265,7 @@ type txStake struct {
 	signerFields
 	txChangeParamRequest
 	committeesRequest
+	OperatorPub lib.HexBytes `json:"operatorPub,omitempty"`
 }
 
 type txChangeParam struct {
@@ -431,6 +432,7 @@ type signerFields struct {
 
 // txRequest is used server side to unmarshall all transaction requests
 type txRequest struct {
+	OperatorPub        lib.HexBytes    `json:"operatorPub,omitempty"`
 	Amount             uint64          `json:"amount"`
 	VestingStartHeight uint64          `json:"vestingStartHeight"`
 	VestingCliffHeight uint64          `json:"vestingCliffHeight"`

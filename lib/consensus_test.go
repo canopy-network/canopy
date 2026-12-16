@@ -1249,3 +1249,55 @@ func TestDoubleSignerEquals(t *testing.T) {
 		})
 	}
 }
+
+func TestV4CertificateTransition(t *testing.T) {
+	first, e := crypto.NewBLS12381PrivateKey()
+	require.NoError(t, e)
+	second, e := crypto.NewBLS12381PrivateKey()
+	require.NoError(t, e)
+	quantum, e := crypto.NewFNDSA1024PrivateKey()
+	require.NoError(t, e)
+	msg := &QuorumCertificate{BlockHash: []byte("transition")}
+	makeSet := func(individual bool, keys ...crypto.PrivateKeyI) ValidatorSet {
+		snapshot := &ConsensusValidators{IndividualSignatures: individual}
+		for _, key := range keys {
+			snapshot.ValidatorSet = append(snapshot.ValidatorSet, &ConsensusValidator{PublicKey: key.PublicKey().Bytes(), VotingPower: 1})
+		}
+		set, err := NewValidatorSet(snapshot)
+		require.NoError(t, err)
+		return set
+	}
+	sign := func(set ValidatorSet, keys ...crypto.PrivateKeyI) *AggregateSignature {
+		key := set.MultiKey.Copy()
+		for i, signer := range keys {
+			require.NoError(t, key.AddSigner(signer.Sign(msg.SignBytes()), i))
+		}
+		data, err := key.AggregateSignatures()
+		require.NoError(t, err)
+		qc := &AggregateSignature{Signature: data, Bitmap: key.Bitmap()}
+		partial, e := qc.Check(msg, set)
+		require.NoError(t, e)
+		require.False(t, partial)
+		return qc
+	}
+	legacy := makeSet(false, first, second)
+	upgraded := makeSet(true, first, second)
+	legacyQC := sign(legacy, first, second)
+	newQC := sign(upgraded, first, second)
+	require.Len(t, legacyQC.Signature, crypto.BLS12381SignatureSize)
+	require.Len(t, newQC.Signature, 2*crypto.BLS12381SignatureSize)
+	_, e = legacyQC.Check(msg, upgraded)
+	require.Error(t, e)
+	_, e = newQC.Check(msg, legacy)
+	require.Error(t, e)
+	legacyRoot, _ := legacy.ValidatorSet.Root()
+	newRoot, _ := upgraded.ValidatorSet.Root()
+	require.NotEqual(t, legacyRoot, newRoot)
+	mixed := makeSet(true, first, quantum)
+	mixedQC := sign(mixed, first, quantum)
+	require.Len(t, mixedQC.Signature, crypto.BLS12381SignatureSize+crypto.FNDSA1024SignatureSize)
+	_, e = mixedQC.Check(msg, makeSet(true, quantum, first))
+	require.Error(t, e)
+	_, e = mixedQC.Check(msg, legacy)
+	require.Error(t, e)
+}

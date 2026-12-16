@@ -148,13 +148,10 @@ func (c *Controller) ProduceProposal(evidence *bft.ByzantineEvidence, vdf *crypt
 			}
 			// The first consensus block has no prior certificate or indexed block.
 			// Later heights must resolve both predecessors from the indexer.
-			var lastCertificate *lib.QuorumCertificate
+			// Use the same certificate the mempool reserved space for.
+			lastCertificate := p.Block.BlockHeader.LastQuorumCertificate
 			lastBlock := &lib.BlockResult{BlockHeader: new(lib.BlockHeader)}
 			if c.FSM.Height() > 1 {
-				lastCertificate, e = c.FSM.LoadCertificateHashesOnly(c.FSM.Height() - 1)
-				if e != nil {
-					return false, e
-				}
 				lastBlock, e = c.FSM.LoadBlock(c.FSM.Height() - 1)
 				if e != nil {
 					return false, e
@@ -179,8 +176,7 @@ func (c *Controller) ProduceProposal(evidence *bft.ByzantineEvidence, vdf *crypt
 					c.log.Error(lib.ErrInvalidVDF().Error())
 				}
 			}
-			// replace the VDF and last certificate in the header
-			p.Block.BlockHeader.LastQuorumCertificate, p.Block.BlockHeader.Vdf = lastCertificate, vdf
+			p.Block.BlockHeader.Vdf = vdf
 			p.Block.BlockHeader.TotalVdfIterations = vdf.GetIterations() + lastBlock.BlockHeader.TotalVdfIterations
 			// set the certificate results variable and rcBuildHeight
 			results, rcBuildHeight = p.CertResults, p.rcBuildHeight

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-/* This file implements a multithreaded, batch signature verifier over SECP256K1, ED25519, and BDN (BLS) Keys */
+/* This file implements a multithreaded, batch signature verifier over SECP256K1, ED25519, BLS, and FN-DSA keys */
 
 var (
 	DisableCache      = false
@@ -32,7 +32,7 @@ type BatchVerifier struct {
 	ed25519      [8][]BatchTuple // 8 lists of ED25519 tuples
 	ethSecp256k1 [8][]BatchTuple // 8 lists of ETHSECP256K1 tuples
 	secp256k1    [8][]BatchTuple // 8 lists of SECP256K1 tuples
-	bls12381     [8][]BatchTuple // 8 lists of BLS tuples
+	individual   [8][]BatchTuple // BLS and FN-DSA signatures verified individually
 	count        int             // number of signatures in the batch
 	noOp         bool            // no op disables all batch verifier operations
 }
@@ -61,7 +61,7 @@ func NewBatchVerifier(noOp ...bool) (b *BatchVerifier) {
 		b.ed25519[i] = make([]BatchTuple, 0, capacity)
 		b.ethSecp256k1[i] = make([]BatchTuple, 0, capacity)
 		b.secp256k1[i] = make([]BatchTuple, 0, capacity)
-		b.bls12381[i] = make([]BatchTuple, 0, capacity)
+		b.individual[i] = make([]BatchTuple, 0, capacity)
 	}
 	return
 }
@@ -85,8 +85,8 @@ func (b *BatchVerifier) Add(pk PublicKeyI, publicKey, message, signature []byte)
 		b.ethSecp256k1[listIdx] = append(b.ethSecp256k1[listIdx], t)
 	case *SECP256K1PublicKey:
 		b.secp256k1[listIdx] = append(b.secp256k1[listIdx], t)
-	case *BLS12381PublicKey, *BLS12381MultiPublicKey:
-		b.bls12381[listIdx] = append(b.bls12381[listIdx], t)
+	case *BLS12381PublicKey, *BLS12381MultiPublicKey, *FNDSA1024PublicKey, *SignatureBundle:
+		b.individual[listIdx] = append(b.individual[listIdx], t)
 	default:
 		return fmt.Errorf("unrecognized public key format")
 	}
@@ -191,8 +191,7 @@ func (b *BatchVerifier) verifyAll(idx int) (badIndices []int) {
 	verifyBatch(b.ethSecp256k1[idx])
 	// verify secp256k1
 	verifyBatch(b.secp256k1[idx])
-	// verify bls12381
-	verifyBatch(b.bls12381[idx])
+	verifyBatch(b.individual[idx])
 	// all valid
 	return
 }

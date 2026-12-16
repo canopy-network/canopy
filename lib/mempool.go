@@ -48,6 +48,7 @@ type MempoolTx struct {
 
 // NewMempool() creates a new FeeMempool instance of a Mempool
 func NewMempool(config MempoolConfig) Mempool {
+	config.IndividualMaxTxSize = max(config.IndividualMaxTxSize, minIndividualMaxTxSize)
 	// if the config drop percentage is set to 0
 	if config.DropPercentage == 0 {
 		// set the drop percentage to the default mempool config
@@ -89,7 +90,7 @@ func (f *FeeMempool) AddTransactions(txs ...[]byte) (recheck bool, err ErrorI) {
 			return false, err
 		}
 		// certificate results may contain a full DEX batch and remain bounded by MaxTotalBytes
-		if uint32(txBytes) > f.config.IndividualMaxTxSize && transaction.MessageType != "certificateResults" {
+		if uint64(txBytes) > uint64(f.config.IndividualMaxTxSize) && transaction.MessageType != "certificateResults" {
 			return false, ErrMaxTxSize()
 		}
 		// extract the fee from the transaction result

@@ -58,3 +58,10 @@ message BookPeer {
   // enough consecutive fails, the BookPeer is evicted from the book
   int32 consecutive_failed_dial = 2; // @gotags: json:"consecutiveFailedDial"
 }
+// The first two fields match the legacy key and signature exchanges. Confirming
+// the hello capability again inside the encrypted identity exchange detects stripping.
+message HandshakeMessage {
+  bytes public_key = 1;
+  bytes signature = 2;
+  bool x25519_mlkem768 = 3;
+}
