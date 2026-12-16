@@ -252,10 +252,19 @@ func (s *StateMachine) SlashDoubleSigners(chainId uint64, params *ValidatorParam
 
 // ForceUnstakeValidator() automatically begins unstaking the validator
 func (s *StateMachine) ForceUnstakeValidator(address crypto.AddressI) lib.ErrorI {
-	// get the validator object from state
+	return s.forceUnstakeValidator(address, false)
+}
+
+func (s *StateMachine) forceUnstakeValidator(address crypto.AddressI, requireExpiredPause bool) lib.ErrorI {
 	validator, err := s.GetValidator(address)
 	if err != nil {
-		s.log.Warnf("validator %s is not found to be force unstaked", address.String()) // defensive
+		if err.Module() == lib.StateMachineModule && err.Code() == lib.CodeValidatorNotExists {
+			s.log.Warnf("validator %s is not found to be force unstaked", address.String())
+			return nil
+		}
+		return err
+	}
+	if requireExpiredPause && validator.MaxPausedHeight != s.Height() {
 		return nil
 	}
 	// check if already unstaking

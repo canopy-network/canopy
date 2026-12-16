@@ -286,7 +286,7 @@ func (s *StateMachine) ForceUnstakeMaxPaused() lib.ErrorI {
 			return nil
 		}
 		// force unstake the validator
-		return s.ForceUnstakeValidator(addr)
+		return s.forceUnstakeValidator(addr, true)
 	})
 	if err != nil {
 		return err

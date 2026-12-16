@@ -614,12 +614,13 @@ func TestDeleteValidator(t *testing.T) {
 		expectedSupply *Supply
 	}{
 		{
-			name:   "delete validator",
+			name:   "delete paused validator",
 			detail: "delete validator with 1 committee",
 			preset: &Validator{
-				Address:      newTestAddressBytes(t),
-				StakedAmount: amount,
-				Committees:   []uint64{0},
+				Address:         newTestAddressBytes(t),
+				StakedAmount:    amount,
+				Committees:      []uint64{0},
+				MaxPausedHeight: 10,
 			},
 			expectedSupply: &Supply{
 				Total: amount,
@@ -680,6 +681,12 @@ func TestDeleteValidator(t *testing.T) {
 			// get the validator
 			_, err := sm.GetValidator(crypto.NewAddress(test.preset.Address))
 			require.ErrorContains(t, err, "validator does not exist")
+			if test.preset.MaxPausedHeight != 0 {
+				key := KeyForPaused(test.preset.MaxPausedHeight, crypto.NewAddress(test.preset.Address))
+				value, err := sm.Get(key)
+				require.NoError(t, err)
+				require.Nil(t, value)
+			}
 			// validate committee/delegate non-membership
 			for _, cId := range test.preset.Committees {
 				require.False(t, validatorInCommitteeIndex(t, sm, cId, test.preset.Delegate, test.preset.Address))

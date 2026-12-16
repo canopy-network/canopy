@@ -673,6 +673,43 @@ func TestForceUnstakeMaxPaused(t *testing.T) {
 	}
 }
 
+func TestForceUnstakeMaxPausedClearsStaleMarkers(t *testing.T) {
+	sm := newTestStateMachine(t)
+	addr := newTestAddress(t)
+	laterHeight := sm.Height() + 1
+	require.NoError(t, sm.SetValidatorPaused(addr, &Validator{Address: addr.Bytes()}, laterHeight))
+	staleKeys := [][]byte{KeyForPaused(sm.Height(), addr), KeyForPaused(sm.Height(), newTestAddress(t, 1))}
+	for _, key := range staleKeys {
+		require.NoError(t, sm.Set(key, []byte{1}))
+	}
+
+	require.NoError(t, sm.ForceUnstakeMaxPaused())
+	for _, key := range staleKeys {
+		value, err := sm.Get(key)
+		require.NoError(t, err)
+		require.Nil(t, value)
+	}
+	validator, err := sm.GetValidator(addr)
+	require.NoError(t, err)
+	require.Equal(t, laterHeight, validator.MaxPausedHeight)
+	require.Zero(t, validator.UnstakingHeight)
+	value, err := sm.Get(KeyForPaused(laterHeight, addr))
+	require.NoError(t, err)
+	require.NotEmpty(t, value)
+}
+
+func TestForceUnstakeMaxPausedPreservesMarkerOnLookupError(t *testing.T) {
+	sm := newTestStateMachine(t)
+	addr := newTestAddress(t)
+	key := KeyForPaused(sm.Height(), addr)
+	require.NoError(t, sm.Set(key, []byte{1}))
+	require.NoError(t, sm.Set(KeyForValidator(addr), []byte{0xff}))
+	require.Error(t, sm.ForceUnstakeMaxPaused())
+	value, err := sm.Get(key)
+	require.NoError(t, err)
+	require.NotEmpty(t, value)
+}
+
 func TestForceUnstakeMaxPausedSkipsMalformedKey(t *testing.T) {
 	sm := newTestStateMachine(t)
 	sm.height = 2

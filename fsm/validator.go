@@ -293,6 +293,11 @@ func (s *StateMachine) DeleteValidator(validator *Validator) lib.ErrorI {
 			return err
 		}
 	}
+	if validator.MaxPausedHeight != 0 {
+		if err := s.Delete(KeyForPaused(validator.MaxPausedHeight, addr)); err != nil {
+			return err
+		}
+	}
 	// delete the validator from state
 	return s.Delete(KeyForValidator(addr))
 }
