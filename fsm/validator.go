@@ -366,7 +366,13 @@ func (s *StateMachine) DeleteFinishedUnstaking() lib.ErrorI {
 		// get the validator associated with that address
 		validator, err := s.GetValidator(addr)
 		if err != nil {
+			if err.Module() == lib.StateMachineModule && err.Code() == lib.CodeValidatorNotExists {
+				return nil // the orphaned marker is already queued for deletion
+			}
 			return err
+		}
+		if validator.UnstakingHeight != s.Height() {
+			return nil // this marker no longer belongs to the current stake
 		}
 		// transfer the staked tokens to the designated output address
 		if err = s.AccountAdd(crypto.NewAddressFromBytes(validator.Output), validator.StakedAmount); err != nil {

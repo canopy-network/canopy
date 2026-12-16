@@ -828,6 +828,36 @@ func TestDeleteFinishedUnstaking(t *testing.T) {
 	}
 }
 
+func TestDeleteFinishedUnstakingClearsStaleMarkers(t *testing.T) {
+	sm := newTestStateMachine(t)
+
+	addr := newTestAddress(t)
+	nextHeight := sm.Height() + 1
+	validator := &Validator{Address: addr.Bytes(), Output: addr.Bytes(), StakedAmount: 100, UnstakingHeight: nextHeight}
+	supply := new(Supply)
+	require.NoError(t, sm.SetValidators([]*Validator{validator}, supply))
+	require.NoError(t, sm.SetSupply(supply))
+	staleKeys := [][]byte{KeyForUnstaking(sm.Height(), addr), KeyForUnstaking(sm.Height(), newTestAddress(t, 1))}
+	for _, key := range staleKeys {
+		require.NoError(t, sm.Set(key, []byte{1}))
+	}
+	require.NoError(t, sm.DeleteFinishedUnstaking())
+	for _, key := range staleKeys {
+		value, err := sm.Get(key)
+		require.NoError(t, err)
+		require.Nil(t, value)
+	}
+	balance, err := sm.GetAccountBalance(addr)
+	require.NoError(t, err)
+	require.Zero(t, balance)
+
+	sm.height = nextHeight
+	require.NoError(t, sm.DeleteFinishedUnstaking())
+	balance, err = sm.GetAccountBalance(addr)
+	require.NoError(t, err)
+	require.Equal(t, uint64(100), balance)
+}
+
 func TestDeleteFinishedUnstakingSkipsMalformedKey(t *testing.T) {
 	sm := newTestStateMachine(t)
 	sm.height = 2

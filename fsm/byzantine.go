@@ -359,6 +359,11 @@ func (s *StateMachine) SlashValidator(validator *Validator, chainId, percent uin
 		if err = s.EventSlash(validator.Address, slashAmount); err != nil {
 			return err
 		}
+		if validator.UnstakingHeight != 0 {
+			if err = s.Delete(KeyForUnstaking(validator.UnstakingHeight, addr)); err != nil {
+				return err
+			}
+		}
 		// DeleteValidator subtracts from staked supply
 		return s.DeleteValidator(validator)
 	}
