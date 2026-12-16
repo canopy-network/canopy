@@ -538,7 +538,7 @@ func (s *StateMachine) getValidatorSet(chainId uint64, delegate bool) (vs lib.Va
 	observeStage("build_members", buildMembersStartTime)
 	// convert list to a validator set (includes shared public key)
 	newValidatorSetStartTime := time.Now()
-	vs, err = lib.NewValidatorSet(&lib.ConsensusValidators{ValidatorSet: members}, delegate)
+	vs, err = lib.NewValidatorSet(&lib.ConsensusValidators{ValidatorSet: members, IndividualSignatures: s.IsFeatureEnabled(QuantumOperatorVersion)}, delegate)
 	observeStage("new_validator_set", newValidatorSetStartTime)
 	return
 }

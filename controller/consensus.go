@@ -622,6 +622,9 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 		// exit
 		return
 	}
+	if c.OnActiveCommittee != nil {
+		c.OnActiveCommittee(v)
+	}
 	// define tracking variables for the 'must connect' peer list and if 'self' is a validator
 	mustConnects, selfIsValidator := make([]*lib.PeerAddress, 0), false
 	// for each member of the committee

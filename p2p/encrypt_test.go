@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -66,7 +67,7 @@ func TestEncryptedConnVariableLengthRecords(t *testing.T) {
 // encryptedPipe() creates a connected encrypted transport pair for tests.
 func encryptedPipe(t *testing.T, forceTransportV2 ...bool) (*EncryptedConn, *EncryptedConn) {
 	t.Helper()
-	p1, err := crypto.NewBLS12381PrivateKey()
+	p1, err := crypto.NewFNDSA1024PrivateKey()
 	require.NoError(t, err)
 	p2, err := crypto.NewBLS12381PrivateKey()
 	require.NoError(t, err)
@@ -94,6 +95,65 @@ func encryptedPipe(t *testing.T, forceTransportV2 ...bool) (*EncryptedConn, *Enc
 		require.NoError(t, err)
 		return nil, nil
 	case e1 := <-result:
+		require.True(t, e1.hybrid && e2.hybrid)
 		return e1, e2
+	}
+}
+
+// Drive the original handshake messages and key schedule independently of newHandshake.
+func TestLegacyPeerHandshake(t *testing.T) {
+	for _, name := range []string{"legacy", "inconsistent capability"} {
+		t.Run(name, func(t *testing.T) {
+			upgraded, err := crypto.NewBLS12381PrivateKey()
+			require.NoError(t, err)
+			old, err := crypto.NewBLS12381PrivateKey()
+			require.NoError(t, err)
+			meta := &lib.PeerMeta{NetworkId: 1, ChainId: 2}
+			a, b := net.Pipe()
+			defer a.Close()
+			defer b.Close()
+			done := make(chan error, 1)
+			go func() {
+				conn, e := NewHandshake(a, meta, upgraded)
+				if e != nil {
+					done <- e
+					return
+				}
+				if conn.hybrid || !bytes.Equal(conn.Address.PublicKey, old.PublicKey().Bytes()) {
+					done <- errors.New("unexpected legacy peer identity or protocol")
+					return
+				}
+				done <- writeAll(conn, []byte("ping"))
+			}()
+
+			temp, err := crypto.NewEd25519PrivateKey()
+			require.NoError(t, err)
+			hello := &crypto.ProtoPubKey{Pubkey: temp.PublicKey().Bytes()}
+			peer := new(crypto.ProtoPubKey)
+			require.NoError(t, parallelSendReceive(b, hello, peer, handshakeTimeout))
+			dh, err := crypto.SharedSecret(peer.Pubkey, temp.Bytes())
+			require.NoError(t, err)
+			send, recv, challenge, err := crypto.HKDFSecretsAndChallenge(dh, hello.Pubkey, peer.Pubkey)
+			require.NoError(t, err)
+			conn := &EncryptedConn{conn: b, send: newInternalState(send), receive: newInternalState(recv)}
+			proof := &lib.Signature{PublicKey: old.PublicKey().Bytes(), Signature: old.Sign(challenge[:])}
+			response := new(lib.Signature)
+			if name == "inconsistent capability" {
+				require.NoError(t, parallelSendReceive(conn, &HandshakeMessage{PublicKey: proof.PublicKey, Signature: proof.Signature, X25519Mlkem768: true}, response, handshakeTimeout))
+				require.ErrorContains(t, <-done, ErrFailedChallenge().Error())
+				return
+			}
+			require.NoError(t, parallelSendReceive(conn, proof, response, handshakeTimeout))
+			require.Equal(t, upgraded.PublicKey().Bytes(), response.PublicKey)
+			require.True(t, upgraded.PublicKey().VerifyBytes(challenge[:], response.Signature))
+			peerMeta, e := peerMetaSwap(conn, meta.Copy().Sign(old), handshakeTimeout)
+			require.NoError(t, e)
+			require.True(t, upgraded.PublicKey().VerifyBytes(peerMeta.SignBytes(), peerMeta.Signature))
+			msg := make([]byte, 4)
+			_, err = io.ReadFull(conn, msg)
+			require.NoError(t, err)
+			require.Equal(t, "ping", string(msg))
+			require.NoError(t, <-done)
+		})
 	}
 }

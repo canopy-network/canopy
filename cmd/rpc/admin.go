@@ -27,8 +27,8 @@ import (
 func (s *Server) KeystoreNewKey(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
 	// Call the keystore handler with a callback to create and import a new private key
 	s.keystoreHandler(w, r, func(k *crypto.Keystore, ptr *keystoreRequest) (any, error) {
-		// Generate a new BLS12381 private key.
-		pk, err := crypto.NewBLS12381PrivateKey()
+		// Generate a new FN-DSA-1024 private key.
+		pk, err := crypto.NewFNDSA1024PrivateKey()
 		if err != nil {
 			return nil, err
 		}
@@ -240,7 +240,7 @@ func (s *Server) TransactionEditStake(w http.ResponseWriter, r *http.Request, _ 
 			return nil, err
 		}
 		// Create and return the transaction to be sent
-		return fsm.NewEditStakeTx(p, crypto.NewAddress(ptr.Address), outputAddress, ptr.NetAddress, committees, ptr.Amount, s.config.NetworkID, s.config.ChainId, ptr.Fee, s.controller.ChainHeight(), ptr.EarlyWithdrawal, ptr.Memo)
+		return fsm.NewEditStakeTx(p, crypto.NewAddress(ptr.Address), outputAddress, ptr.NetAddress, committees, ptr.Amount, s.config.NetworkID, s.config.ChainId, ptr.Fee, s.controller.ChainHeight(), ptr.EarlyWithdrawal, ptr.Memo, ptr.OperatorPub)
 	})
 }
 

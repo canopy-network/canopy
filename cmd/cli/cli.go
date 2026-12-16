@@ -174,6 +174,18 @@ func Start() {
 	if err := proxy.Start(); err != nil {
 		l.Fatal(err.Error())
 	}
+	var nextKey crypto.PrivateKeyI
+	if _, legacy := validatorKey.(*crypto.BLS12381PrivateKey); legacy {
+		key, err := crypto.LoadOrCreateQuantumValidatorKey(filepath.Join(config.DataDirPath, lib.QuantumValKeyPath))
+		if err != nil {
+			l.Fatal(err.Error())
+		}
+		if os.Getenv("CANOPY_ACTIVE_OPERATOR") == key.PublicKey().Address().String() {
+			validatorKey = key
+		} else {
+			nextKey = key
+		}
+	}
 	// initialize and start the metrics server
 	metrics := lib.NewMetricsServer(validatorKey.PublicKey().Address(), float64(config.ChainId), lib.SoftwareVersion, config.MetricsConfig, l)
 	// create a new database object from the config
@@ -194,6 +206,19 @@ func Start() {
 	if err != nil {
 		l.Fatal(err.Error())
 	}
+	var rotated chan struct{}
+	if nextKey != nil {
+		rotated = make(chan struct{}, 1)
+		currentPub, nextPub := validatorKey.PublicKey().Bytes(), nextKey.PublicKey().Bytes()
+		app.OnActiveCommittee = func(set *lib.ConsensusValidators) {
+			if set.GetIndividualSignatures() && set.IndexOf(currentPub) < 0 && set.IndexOf(nextPub) >= 0 {
+				select {
+				case rotated <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
 	// initialize the rpc server
 	rpcServer := rpc.NewServer(app, config, l)
 	// start the metrics server
@@ -203,23 +228,42 @@ func Start() {
 	// start the rpc server
 	rpcServer.Start()
 	// block until a kill signal is received
-	waitForKill()
+	rotate := waitForKill(rotated)
 	proxy.Stop()
 	// gracefully stop the app
 	app.Stop()
 	// gracefully stop the metrics server
 	metrics.Stop()
+	if rotate {
+		l.Info("Restarting with the quantum validator identity from the active committee")
+		binary, err := os.Executable()
+		if err != nil {
+			l.Fatal(err.Error())
+		}
+		if err = os.Setenv("CANOPY_ACTIVE_OPERATOR", nextKey.PublicKey().Address().String()); err != nil {
+			l.Fatal(err.Error())
+		}
+		if err = syscall.Exec(binary, os.Args, os.Environ()); err != nil {
+			l.Fatal(err.Error())
+		}
+	}
 	// exit
 	os.Exit(0)
 }
 
 // waitForKill() blocks until a kill signal is received
-func waitForKill() {
+func waitForKill(rotated <-chan struct{}) bool {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGABRT)
 	// block until kill signal is received
-	s := <-stop
-	l.Infof("Exit command %s received", s)
+	defer signal.Stop(stop)
+	select {
+	case s := <-stop:
+		l.Infof("Exit command %s received", s)
+		return false
+	case <-rotated:
+		return true
+	}
 }
 
 func getFirstPassword(log lib.LoggerI) string {
@@ -303,7 +347,8 @@ func InitializeDataDirectory(dataDirPath string, log lib.LoggerI) (c lib.Config,
 		}
 	}
 	// load the private key object
-	privateValKey, err := crypto.NewBLS12381PrivateKeyFromFile(privateValKeyPath)
+	var err error
+	privateValKey, err = crypto.ReadValidatorKey(privateValKeyPath)
 	if err != nil {
 		log.Fatal(err.Error())
 	}
@@ -365,6 +410,9 @@ func WriteDefaultGenesisFile(validatorPrivateKey crypto.PrivateKeyI, genesisFile
 		}},
 		Params: fsm.DefaultParams(),
 	}
+	if _, quantum := validatorPrivateKey.(*crypto.FNDSA1024PrivateKey); quantum {
+		j.Params.Consensus.ProtocolVersion = fsm.NewProtocolVersion(0, fsm.QuantumOperatorVersion)
+	}
 	bz, _ := json.MarshalIndent(j, "", "  ")
 	if err := os.WriteFile(genesisFilePath, bz, 0777); err != nil {
 		panic(err)
@@ -373,9 +421,12 @@ func WriteDefaultGenesisFile(validatorPrivateKey crypto.PrivateKeyI, genesisFile
 
 func WriteValidatorKeyToFile(dataDirPath string, log lib.LoggerI) error {
 	privateValKeyPath := filepath.Join(dataDirPath, lib.ValKeyPath)
-	blsPrivateKey, _ := crypto.NewBLS12381PrivateKey()
+	validatorKey, err := crypto.NewFNDSA1024PrivateKey()
+	if err != nil {
+		return err
+	}
 	log.Infof("Creating %s file", lib.ValKeyPath)
-	if err := crypto.PrivateKeyToFile(blsPrivateKey, privateValKeyPath); err != nil {
+	if err := crypto.PrivateKeyToFile(validatorKey, privateValKeyPath); err != nil {
 		return err
 	}
 	pwd = getFirstPassword(log)
@@ -394,7 +445,7 @@ func WriteValidatorKeyToFile(dataDirPath string, log lib.LoggerI) error {
 		return e
 	}
 	// import the validator key
-	address, e := k.ImportRaw(blsPrivateKey.Bytes(), pwd, crypto.ImportRawOpts{
+	address, e := k.ImportRaw(validatorKey.Bytes(), pwd, crypto.ImportRawOpts{
 		Nickname: nick,
 	})
 	if e != nil {

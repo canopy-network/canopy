@@ -434,9 +434,10 @@ func (x *ConsensusValidator) GetNetAddress() string {
 type ConsensusValidators struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// validator_set: is the actual list of Validators and their respective
-	ValidatorSet  []*ConsensusValidator `protobuf:"bytes,1,rep,name=ValidatorSet,proto3" json:"validatorSet"` // @gotags: json:"validatorSet"
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ValidatorSet         []*ConsensusValidator `protobuf:"bytes,1,rep,name=ValidatorSet,proto3" json:"validatorSet"`                                              // @gotags: json:"validatorSet"
+	IndividualSignatures bool                  `protobuf:"varint,2,opt,name=individual_signatures,json=individualSignatures,proto3" json:"individualSignatures,omitempty"` // @gotags: json:"individualSignatures,omitempty"
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ConsensusValidators) Reset() {
@@ -474,6 +475,13 @@ func (x *ConsensusValidators) GetValidatorSet() []*ConsensusValidator {
 		return x.ValidatorSet
 	}
 	return nil
+}
+
+func (x *ConsensusValidators) GetIndividualSignatures() bool {
+	if x != nil {
+		return x.IndividualSignatures
+	}
+	return false
 }
 
 // LotteryWinner is a structure that holds the subject of a pseudorandom selection and their % cut of the reward
@@ -657,9 +665,10 @@ const file_consensus_proto_rawDesc = "" +
 	"public_key\x18\x01 \x01(\fR\tpublicKey\x12!\n" +
 	"\fvoting_power\x18\x02 \x01(\x04R\vvotingPower\x12\x1f\n" +
 	"\vnet_address\x18\x03 \x01(\tR\n" +
-	"netAddress\"T\n" +
+	"netAddress\"\x89\x01\n" +
 	"\x13ConsensusValidators\x12=\n" +
-	"\fValidatorSet\x18\x01 \x03(\v2\x19.types.ConsensusValidatorR\fValidatorSet\"9\n" +
+	"\fValidatorSet\x18\x01 \x03(\v2\x19.types.ConsensusValidatorR\fValidatorSet\x123\n" +
+	"\x15individual_signatures\x18\x02 \x01(\bR\x14individualSignatures\"9\n" +
 	"\rLotteryWinner\x12\x16\n" +
 	"\x06winner\x18\x01 \x01(\fR\x06winner\x12\x10\n" +
 	"\x03cut\x18\x02 \x01(\x04R\x03cut\"\xdb\x02\n" +

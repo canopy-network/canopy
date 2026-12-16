@@ -529,9 +529,12 @@ func (s *StateMachine) IsFeatureEnabled(requiredVersion uint64) bool {
 		// return 'feature not enabled'
 		return false
 	}
-	// determine active protocol version at this height.
+	return currentProtocol.enabledAt(requiredVersion, s.Height())
+}
+
+func (currentProtocol *ProtocolVersion) enabledAt(requiredVersion, height uint64) bool {
 	activeVersion := currentProtocol.Version
-	if s.Height() < currentProtocol.Height {
+	if height < currentProtocol.Height {
 		if activeVersion == 0 {
 			return false
 		}

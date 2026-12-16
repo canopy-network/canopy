@@ -1,6 +1,7 @@
 package fsm
 
 import (
+	"bytes"
 	"encoding/json"
 	"github.com/canopy-network/canopy/lib"
 	"github.com/canopy-network/canopy/lib/crypto"
@@ -110,14 +111,23 @@ func (s *StateMachine) ValidateGenesisState(genesis *GenesisState) (err lib.Erro
 	if err = genesis.Params.Check(); err != nil {
 		return
 	}
-	// for each validator, apply basic validations on the required fields
+	version, err := genesis.Params.Consensus.ParseProtocolVersion()
+	if err != nil {
+		return err
+	}
+	quantum := version.enabledAt(QuantumOperatorVersion, 1)
+	addresses := make(map[string]bool)
 	for _, val := range genesis.Validators {
-		// ensure the validator address is the proper length
-		if len(val.Address) != crypto.AddressSize {
+		if val == nil || len(val.Address) != crypto.AddressSize || addresses[string(val.Address)] {
 			return ErrAddressSize()
 		}
-		// ensure the validator public key is the proper length
-		if !val.Delegate && len(val.PublicKey) != crypto.BLS12381PubKeySize {
+		addresses[string(val.Address)] = true
+		if quantum && len(val.PublicKey) == crypto.FNDSA1024PubKeySize {
+			key, e := crypto.BytesToFNDSA1024PublicKey(val.PublicKey)
+			if e != nil || !bytes.Equal(key.Address().Bytes(), val.Address) {
+				return ErrPublicKeySize()
+			}
+		} else if !val.Delegate && len(val.PublicKey) != crypto.BLS12381PubKeySize {
 			return ErrPublicKeySize()
 		}
 		// ensure the validator output address is the proper length

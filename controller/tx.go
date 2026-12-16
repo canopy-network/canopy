@@ -274,7 +274,14 @@ func (m *Mempool) handleTransactions(verifyRetained bool, replace []byte, tx ...
 func (m *Mempool) CheckMempool() (err lib.ErrorI) {
 	startTime := time.Now()
 	m.log.Info("Validating mempool and caching a new proposal block")
-	maxBlockSize, err := m.FSM.GetMaxBlockSize()
+	var lastQC *lib.QuorumCertificate
+	if m.FSM.Height() > 1 {
+		lastQC, err = m.FSM.LoadCertificateHashesOnly(m.FSM.Height() - 1)
+		if err != nil {
+			return err
+		}
+	}
+	maxBlockSize, err := m.FSM.GetMaxBlockSize(lastQC)
 	if err != nil {
 		return err
 	}
@@ -328,7 +335,7 @@ func (m *Mempool) CheckMempool() (err lib.ErrorI) {
 	for {
 		buildVersion = m.dirtyVersion.Load()
 		block = &lib.Block{
-			BlockHeader:  &lib.BlockHeader{Time: uint64(time.Now().UnixMicro()), ProposerAddress: m.address.Bytes()},
+			BlockHeader:  &lib.BlockHeader{LastQuorumCertificate: lastQC, Time: uint64(time.Now().UnixMicro()), ProposerAddress: m.address.Bytes()},
 			Transactions: m.GetTransactions(maxBlockSize),
 		}
 		if rootDexBatch != nil {

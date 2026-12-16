@@ -85,6 +85,8 @@ message MessageEditStake {
   // signer: this field is needed so that the protocol may save the signer once they're identified by their public key
   // this is necessary because only the output address may edit the output field.
   bytes signer = 7;
+  // operator_pub: needed to allow a live validator to switch to quantum
+  bytes operator_pub = 8;
 }
 
 // MessageUnstake is the Validator leave message, it begins the process of a Validator exiting the network

@@ -141,6 +141,8 @@ message ConsensusValidator {
 message ConsensusValidators {
   // validator_set: is the actual list of Validators and their respective
   repeated ConsensusValidator ValidatorSet = 1; // @gotags: json:"validatorSet"
+  // individual_signatures: represents the signatures of the individual replicas
+  bool individual_signatures = 2; // @gotags: json:"individualSignatures,omitempty"
 }
 
 // LotteryWinner is a structure that holds the subject of a pseudorandom selection and their % cut of the reward

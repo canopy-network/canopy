@@ -87,6 +87,22 @@ func TestMultisigIntentIDIgnoresSignerSubset(t *testing.T) {
 	require.Nil(t, notMultisig)
 }
 
+func TestFNDSASignaturesShareReplayID(t *testing.T) {
+	key, err := crypto.NewFNDSA1024PrivateKey()
+	require.NoError(t, err)
+	tx := &Transaction{Time: 1}
+	require.NoError(t, tx.Sign(key))
+	first := bytes.Clone(tx.Signature.Signature)
+	id, err := tx.GetMultisigIntentID()
+	require.NoError(t, err)
+	require.Len(t, id, crypto.HashSize)
+	require.NoError(t, tx.Sign(key))
+	require.NotEqual(t, first, tx.Signature.Signature)
+	again, err := tx.GetMultisigIntentID()
+	require.NoError(t, err)
+	require.Equal(t, id, again)
+}
+
 func TestTransactionCheckBasic(t *testing.T) {
 	// pre-define a test message
 	sig := &Signature{

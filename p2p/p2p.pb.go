@@ -292,6 +292,68 @@ func (x *BookPeer) GetConsecutiveFailedDial() int32 {
 	return 0
 }
 
+// The first two fields match the legacy key and signature exchanges. Confirming
+// the hello capability again inside the encrypted identity exchange detects stripping.
+type HandshakeMessage struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	PublicKey      []byte                 `protobuf:"bytes,1,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	Signature      []byte                 `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	X25519Mlkem768 bool                   `protobuf:"varint,3,opt,name=x25519_mlkem768,json=x25519Mlkem768,proto3" json:"x25519_mlkem768,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *HandshakeMessage) Reset() {
+	*x = HandshakeMessage{}
+	mi := &file_p2p_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandshakeMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandshakeMessage) ProtoMessage() {}
+
+func (x *HandshakeMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_p2p_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandshakeMessage.ProtoReflect.Descriptor instead.
+func (*HandshakeMessage) Descriptor() ([]byte, []int) {
+	return file_p2p_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *HandshakeMessage) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
+}
+
+func (x *HandshakeMessage) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+func (x *HandshakeMessage) GetX25519Mlkem768() bool {
+	if x != nil {
+		return x.X25519Mlkem768
+	}
+	return false
+}
+
 var File_p2p_proto protoreflect.FileDescriptor
 
 const file_p2p_proto_rawDesc = "" +
@@ -309,7 +371,12 @@ const file_p2p_proto_rawDesc = "" +
 	"\x04book\x18\x01 \x03(\v2\x0f.types.BookPeerR\x04book\"p\n" +
 	"\bBookPeer\x12,\n" +
 	"\aAddress\x18\x01 \x01(\v2\x12.types.PeerAddressR\aAddress\x126\n" +
-	"\x17consecutive_failed_dial\x18\x02 \x01(\x05R\x15consecutiveFailedDialB&Z$github.com/canopy-network/canopy/p2pb\x06proto3"
+	"\x17consecutive_failed_dial\x18\x02 \x01(\x05R\x15consecutiveFailedDial\"x\n" +
+	"\x10HandshakeMessage\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\x01 \x01(\fR\tpublicKey\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x12'\n" +
+	"\x0fx25519_mlkem768\x18\x03 \x01(\bR\x0ex25519Mlkem768B&Z$github.com/canopy-network/canopy/p2pb\x06proto3"
 
 var (
 	file_p2p_proto_rawDescOnce sync.Once
@@ -323,22 +390,23 @@ func file_p2p_proto_rawDescGZIP() []byte {
 	return file_p2p_proto_rawDescData
 }
 
-var file_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_p2p_proto_goTypes = []any{
 	(*Envelope)(nil),                // 0: types.Envelope
 	(*Packet)(nil),                  // 1: types.Packet
 	(*PeerBookRequestMessage)(nil),  // 2: types.PeerBookRequestMessage
 	(*PeerBookResponseMessage)(nil), // 3: types.PeerBookResponseMessage
 	(*BookPeer)(nil),                // 4: types.BookPeer
-	(*anypb.Any)(nil),               // 5: google.protobuf.Any
-	(lib.Topic)(0),                  // 6: types.Topic
-	(*lib.PeerAddress)(nil),         // 7: types.PeerAddress
+	(*HandshakeMessage)(nil),        // 5: types.HandshakeMessage
+	(*anypb.Any)(nil),               // 6: google.protobuf.Any
+	(lib.Topic)(0),                  // 7: types.Topic
+	(*lib.PeerAddress)(nil),         // 8: types.PeerAddress
 }
 var file_p2p_proto_depIdxs = []int32{
-	5, // 0: types.Envelope.payload:type_name -> google.protobuf.Any
-	6, // 1: types.Packet.stream_id:type_name -> types.Topic
+	6, // 0: types.Envelope.payload:type_name -> google.protobuf.Any
+	7, // 1: types.Packet.stream_id:type_name -> types.Topic
 	4, // 2: types.PeerBookResponseMessage.book:type_name -> types.BookPeer
-	7, // 3: types.BookPeer.Address:type_name -> types.PeerAddress
+	8, // 3: types.BookPeer.Address:type_name -> types.PeerAddress
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
 	4, // [4:4] is the sub-list for extension type_name
@@ -357,7 +425,7 @@ func file_p2p_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_p2p_proto_rawDesc), len(file_p2p_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

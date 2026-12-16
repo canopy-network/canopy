@@ -1,7 +1,10 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto/cipher"
+	"crypto/ed25519"
+	"crypto/hpke"
 	"encoding/binary"
 	"io"
 	"log"
@@ -19,7 +22,7 @@ import (
 
 /*
 	Handshake to encrypted connection:
-	1) Obtaining shared secret using diffie hellman and x25519 curve (ECDH)
+	1) Negotiate ephemeral ML-KEM-768 + X25519 or legacy X25519
 	2) HKDF used to derive the encrypt key, auth key, and nonce (uniqueness IV) from the shared secret
 	3) ChaCha20-Poly1305 AEAD scheme uses #2 for encrypt/decrypt/authenticate
 
@@ -55,6 +58,7 @@ type EncryptedConn struct {
 	send        aeadState  // encryption state for sending messages
 	mu          sync.Mutex // mutex to prevent unsafe use of net conn
 	transportV2 bool       // fixed for the lifetime of this connection
+	hybrid      bool       // negotiated independently of record framing
 
 	Address *lib.PeerAddress // authenticated remote peer information
 }
@@ -75,19 +79,29 @@ func NewHandshake(conn net.Conn, meta *lib.PeerMeta, privateKey crypto.PrivateKe
 // newHandshake() authenticates a peer and establishes an encrypted connection using the selected transport version.
 func newHandshake(conn net.Conn, meta *lib.PeerMeta, privateKey crypto.PrivateKeyI, transportV2 bool) (encryptedConn *EncryptedConn, e lib.ErrorI) {
 	// create a temporary keypair to establish a shared secret
-	tempPrivateKey, _ := crypto.NewEd25519PrivateKey()
+	tempPrivateKey, err := crypto.NewEd25519PrivateKey()
+	if err != nil {
+		return nil, ErrFailedDiffieHellman(err)
+	}
 	tempPublicKey := tempPrivateKey.PublicKey().Bytes()
 	encryptedConn = &EncryptedConn{conn: conn, transportV2: transportV2}
 	// swap temporary keys
-	peerTempPublicKey, e := keySwap(encryptedConn, tempPublicKey, handshakeTimeout)
-	if e != nil {
-		return
+	hello := &HandshakeMessage{PublicKey: tempPublicKey, X25519Mlkem768: true}
+	peerHello := new(HandshakeMessage)
+	if e = parallelSendReceive(conn, hello, peerHello, handshakeTimeout); e != nil {
+		return nil, e
 	}
-	if crypto.PubIsBlacklisted(peerTempPublicKey) {
+	peerTempPublicKey := peerHello.PublicKey
+	if len(peerTempPublicKey) != ed25519.PublicKeySize || bytes.Equal(tempPublicKey, peerTempPublicKey) || crypto.PubIsBlacklisted(peerTempPublicKey) {
 		return nil, ErrIsBlacklisted()
 	}
-	// shared Diffie-Hellman secret is computed using the temporary keys
-	secret, err := crypto.SharedSecret(peerTempPublicKey, tempPrivateKey.Bytes())
+	encryptedConn.hybrid = peerHello.X25519Mlkem768
+	var secret []byte
+	if encryptedConn.hybrid {
+		secret, err = hybridSecret(conn, tempPublicKey, peerTempPublicKey)
+	} else {
+		secret, err = crypto.SharedSecret(peerTempPublicKey, tempPrivateKey.Bytes())
+	}
 	if err != nil {
 		return nil, ErrFailedDiffieHellman(err)
 	}
@@ -101,19 +115,29 @@ func newHandshake(conn net.Conn, meta *lib.PeerMeta, privateKey crypto.PrivateKe
 	encryptedConn.send = newInternalState(sendAEAD)
 	// using the newly created encrypted connection, discard the temporary keys and
 	// swap signatures with the peer to establish the true public key identity
-	peerSig, err := signatureSwap(encryptedConn, &lib.Signature{
-		PublicKey: privateKey.PublicKey().Bytes(),
-		Signature: privateKey.Sign(challenge[:]),
-	}, handshakeTimeout)
-	if err != nil {
-		return nil, ErrFailedSignatureSwap(err)
+	// Repeat the offer inside the protected exchange, including on a legacy connection.
+	proof := &HandshakeMessage{PublicKey: privateKey.PublicKey().Bytes(), X25519Mlkem768: true}
+	signBytes := challenge[:]
+	verifyBytes := challenge[:]
+	if encryptedConn.hybrid {
+		// Bind the proof to its sender's role as well as the negotiated session.
+		signBytes = append(challenge[:], tempPublicKey...)
+		verifyBytes = append(challenge[:], peerTempPublicKey...)
+	}
+	proof.Signature = privateKey.Sign(signBytes)
+	peerSig := new(HandshakeMessage)
+	if e = parallelSendReceive(encryptedConn, proof, peerSig, handshakeTimeout); e != nil {
+		return nil, ErrFailedSignatureSwap(e)
+	}
+	if peerSig.X25519Mlkem768 != peerHello.X25519Mlkem768 {
+		return nil, ErrFailedChallenge()
 	}
 	peerPublicKey, err := crypto.NewPublicKeyFromBytes(peerSig.PublicKey)
 	if err != nil {
 		return nil, ErrInvalidPublicKey(err)
 	}
 	// verify the peer signature to confirm the identity
-	if !peerPublicKey.VerifyBytes(challenge[:], peerSig.Signature) {
+	if !peerPublicKey.VerifyBytes(verifyBytes, peerSig.Signature) {
 		return nil, ErrFailedChallenge()
 	}
 	// swap peer metadata using the encrypted channel; sign a copy to avoid mutating
@@ -339,20 +363,52 @@ func (c *EncryptedConn) SetDeadline(t time.Time) error      { return c.conn.SetD
 func (c *EncryptedConn) SetReadDeadline(t time.Time) error  { return c.conn.SetReadDeadline(t) }
 func (c *EncryptedConn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDeadline(t) }
 
-// keySwap() exchanges temporary public keys between peers
-func keySwap(conn net.Conn, tempPublicKey []byte, timeout time.Duration) (peerTempPublicKey []byte, err lib.ErrorI) {
-	peerTempKey, selfPubKey := new(crypto.ProtoPubKey), &crypto.ProtoPubKey{Pubkey: tempPublicKey}
-	if err = parallelSendReceive(conn, selfPubKey, peerTempKey, timeout); err != nil {
+// hybridSecret uses the Go HPKE implementation of X-Wing. The lower hello key
+// receives the encapsulation. Both sides bind the ordered hellos to the exporter.
+func hybridSecret(conn net.Conn, local, peer []byte) ([]byte, error) {
+	receiver := bytes.Compare(local, peer) < 0
+	first, second := local, peer
+	if !receiver {
+		first, second = peer, local
+	}
+	info := append([]byte("canopy/p2p/xwing/v1"), first...)
+	info = append(info, second...)
+	kem, kdf, aead := hpke.MLKEM768X25519(), hpke.HKDFSHA256(), hpke.ExportOnly()
+	const exporter = "canopy/p2p/session"
+	if receiver {
+		key, err := kem.GenerateKey()
+		if err != nil {
+			return nil, err
+		}
+		if err := sendLengthPrefixed(conn, key.PublicKey().Bytes(), handshakeTimeout); err != nil {
+			return nil, err
+		}
+		enc, e := receiveLengthPrefixed(conn, handshakeTimeout)
+		if e != nil {
+			return nil, e
+		}
+		ctx, err := hpke.NewRecipient(enc, key, kdf, aead, info)
+		if err != nil {
+			return nil, err
+		}
+		return ctx.Export(exporter, 32)
+	}
+	raw, e := receiveLengthPrefixed(conn, handshakeTimeout)
+	if e != nil {
+		return nil, e
+	}
+	pub, err := kem.NewPublicKey(raw)
+	if err != nil {
 		return nil, err
 	}
-	return peerTempKey.Pubkey, nil
-}
-
-// signatureSwap() exchanges the actual peer keys along with a signature between peers
-func signatureSwap(conn net.Conn, signature *lib.Signature, timeout time.Duration) (peerSig *lib.Signature, err lib.ErrorI) {
-	peerSig = new(lib.Signature)
-	err = parallelSendReceive(conn, signature, peerSig, timeout)
-	return
+	enc, ctx, err := hpke.NewSender(pub, kdf, aead, info)
+	if err != nil {
+		return nil, err
+	}
+	if err := sendLengthPrefixed(conn, enc, handshakeTimeout); err != nil {
+		return nil, err
+	}
+	return ctx.Export(exporter, 32)
 }
 
 // peerMetaSwap() exchanges peer metadata between two peers
