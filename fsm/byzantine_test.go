@@ -1044,6 +1044,29 @@ func TestSlashAndResetNonSignersV1_NoCommitteeEjection(t *testing.T) {
 	require.NotZero(t, after.MaxPausedHeight)
 }
 
+func TestFullSlashClearsUnstakingMarker(t *testing.T) {
+	sm := newTestStateMachine(t)
+	params := DefaultParams().Validator
+	params.MaxSlashPerCommittee = 100
+	addr := newTestAddress(t)
+	validator := &Validator{
+		Address: addr.Bytes(), StakedAmount: 100, Committees: []uint64{lib.CanopyChainId},
+		UnstakingHeight: sm.Height() + 1,
+	}
+	supply := new(Supply)
+	require.NoError(t, sm.SetValidators([]*Validator{validator}, supply))
+	require.NoError(t, sm.SetSupply(supply))
+	key := KeyForUnstaking(validator.UnstakingHeight, addr)
+	value, err := sm.Get(key)
+	require.NoError(t, err)
+	require.NotEmpty(t, value)
+
+	require.NoError(t, sm.SlashValidator(validator, lib.CanopyChainId, 100, params))
+	value, err = sm.Get(key)
+	require.NoError(t, err)
+	require.Nil(t, value)
+}
+
 func TestSlashValidatorLargeStakePercentMath(t *testing.T) {
 	sm := newTestStateMachine(t)
 	valParams, err := sm.GetParamsVal()

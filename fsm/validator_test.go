@@ -614,12 +614,13 @@ func TestDeleteValidator(t *testing.T) {
 		expectedSupply *Supply
 	}{
 		{
-			name:   "delete validator",
+			name:   "delete paused validator",
 			detail: "delete validator with 1 committee",
 			preset: &Validator{
-				Address:      newTestAddressBytes(t),
-				StakedAmount: amount,
-				Committees:   []uint64{0},
+				Address:         newTestAddressBytes(t),
+				StakedAmount:    amount,
+				Committees:      []uint64{0},
+				MaxPausedHeight: 10,
 			},
 			expectedSupply: &Supply{
 				Total: amount,
@@ -680,6 +681,12 @@ func TestDeleteValidator(t *testing.T) {
 			// get the validator
 			_, err := sm.GetValidator(crypto.NewAddress(test.preset.Address))
 			require.ErrorContains(t, err, "validator does not exist")
+			if test.preset.MaxPausedHeight != 0 {
+				key := KeyForPaused(test.preset.MaxPausedHeight, crypto.NewAddress(test.preset.Address))
+				value, err := sm.Get(key)
+				require.NoError(t, err)
+				require.Nil(t, value)
+			}
 			// validate committee/delegate non-membership
 			for _, cId := range test.preset.Committees {
 				require.False(t, validatorInCommitteeIndex(t, sm, cId, test.preset.Delegate, test.preset.Address))
@@ -826,6 +833,36 @@ func TestDeleteFinishedUnstaking(t *testing.T) {
 			require.Len(t, got, 0)
 		})
 	}
+}
+
+func TestDeleteFinishedUnstakingClearsStaleMarkers(t *testing.T) {
+	sm := newTestStateMachine(t)
+
+	addr := newTestAddress(t)
+	nextHeight := sm.Height() + 1
+	validator := &Validator{Address: addr.Bytes(), Output: addr.Bytes(), StakedAmount: 100, UnstakingHeight: nextHeight}
+	supply := new(Supply)
+	require.NoError(t, sm.SetValidators([]*Validator{validator}, supply))
+	require.NoError(t, sm.SetSupply(supply))
+	staleKeys := [][]byte{KeyForUnstaking(sm.Height(), addr), KeyForUnstaking(sm.Height(), newTestAddress(t, 1))}
+	for _, key := range staleKeys {
+		require.NoError(t, sm.Set(key, []byte{1}))
+	}
+	require.NoError(t, sm.DeleteFinishedUnstaking())
+	for _, key := range staleKeys {
+		value, err := sm.Get(key)
+		require.NoError(t, err)
+		require.Nil(t, value)
+	}
+	balance, err := sm.GetAccountBalance(addr)
+	require.NoError(t, err)
+	require.Zero(t, balance)
+
+	sm.height = nextHeight
+	require.NoError(t, sm.DeleteFinishedUnstaking())
+	balance, err = sm.GetAccountBalance(addr)
+	require.NoError(t, err)
+	require.Equal(t, uint64(100), balance)
 }
 
 func TestDeleteFinishedUnstakingSkipsMalformedKey(t *testing.T) {
