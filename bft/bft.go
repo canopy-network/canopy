@@ -728,12 +728,12 @@ func (b *BFT) NewHeight(keepLocks ...bool) {
 	b.forcedTimeoutRound = nil
 	// reset VotesForHeight
 	b.Votes = make(VotesForHeight)
-	// reset ProposalsForHeight
-	b.ProposalsResetForNewCommittee()
 	// reset PacemakerMessages
 	b.PacemakerMessages = make(PacemakerMessages)
 	// initialize Round 0
 	b.NewRound(true)
+	// reset ProposalsForHeight (after NewRound so the root height of the new view is loaded)
+	b.ProposalsResetForNewCommittee(b.RootHeight)
 	// set phase to Election
 	b.Phase = Election
 	b.phase.Store(int32(b.Phase))
