@@ -762,8 +762,8 @@ func (m *Metrics) UpdatePeerMetrics(total, inbound, outbound int) {
 	m.OutboundPeers.Set(float64(outbound))
 }
 
-// UpdateBFTMetrics() is a setter for the BFT metrics
-func (m *Metrics) UpdateBFTMetrics(height, rootHeight, rootChainId, round uint64, phase Phase, phaseStartTime time.Time) {
+// UpdateBFTView() is a setter for the BFT gauges that describe the current consensus view
+func (m *Metrics) UpdateBFTView(height, rootHeight, rootChainId, round uint64, phase Phase) {
 	// exit if empty
 	if m == nil {
 		return
@@ -778,6 +778,16 @@ func (m *Metrics) UpdateBFTMetrics(height, rootHeight, rootChainId, round uint64
 	m.Round.Set(float64(round))
 	// set the phase
 	m.Phase.Set(float64(phase))
+}
+
+// UpdateBFTMetrics() is a setter for the BFT metrics
+func (m *Metrics) UpdateBFTMetrics(height, rootHeight, rootChainId, round uint64, phase Phase, phaseStartTime time.Time) {
+	// exit if empty
+	if m == nil {
+		return
+	}
+	// set the view gauges
+	m.UpdateBFTView(height, rootHeight, rootChainId, round, phase)
 	// set the phase duration
 	switch phase {
 	case Phase_ELECTION:
