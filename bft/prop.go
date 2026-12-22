@@ -45,6 +45,8 @@ func (b *BFT) AddProposal(m *Message) lib.ErrorI {
 		})
 		if !alreadyExists {
 			roundProposal[phaseToString(phase)] = append(phaseProposal, m)
+		case phaseProposal[idx].GetHeader().GetRootHeight() <= m.Header.RootHeight:
+			phaseProposal[idx] = m
 		}
 	} else {
 		// The proposer is already authenticated, so there is one proposal per phase.
@@ -56,7 +58,8 @@ func (b *BFT) AddProposal(m *Message) lib.ErrorI {
 }
 
 // ProposalsResetForNewCommittee resets proposals when the root chain sends a 'NewCommittee' reset command
-func (b *BFT) ProposalsResetForNewCommittee() {
+// - rootHeight is the root height of the new view
+func (b *BFT) ProposalsResetForNewCommittee(rootHeight uint64) {
 	// initialize a new proposals map for the current height
 	propsForHeight := make(ProposalsForHeight)
 	propsForHeight[0] = make(map[string][]*Message)
@@ -94,6 +97,10 @@ func (b *BFT) GetElectionCandidates() (candidates []VRFCandidate) {
 	// for each Election proposal message
 	// validate the VRF and verify is a candidate
 	for _, m := range roundProposal[phaseToString(Election)] {
+		// skip candidacies from another root height without paying for a BLS pairing, as the VRF seed includes the root height
+		if m.GetHeader().GetRootHeight() != b.RootHeight {
+			continue
+		}
 		// define convenience variable
 		vrf := m.GetVrf()
 		// get the validator from the set

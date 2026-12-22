@@ -1119,8 +1119,6 @@ func (b *BFT) NewHeight(keepLocks ...bool) {
 	b.roundZeroNewView = keepLock
 	// reset VotesForHeight
 	b.Votes = make(VotesForHeight)
-	// reset ProposalsForHeight
-	b.ProposalsResetForNewCommittee()
 	// reset PacemakerMessages
 	b.PacemakerMessages = make(PacemakerMessages)
 	// initialize Round 0
