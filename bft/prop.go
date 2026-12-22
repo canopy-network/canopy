@@ -40,11 +40,20 @@ func (b *BFT) AddProposal(m *Message) lib.ErrorI {
 	phase := m.Header.Phase
 	if m.Header.Phase == Election {
 		phaseProposal := roundProposal[phaseToString(phase)]
-		alreadyExists := slices.ContainsFunc(phaseProposal, func(compare *Message) bool {
-			return compare != nil && compare.Qc != nil && m.Qc != nil && bytes.Equal(m.Qc.ProposerKey, compare.Qc.ProposerKey)
+		// a candidacy for an older root height can never pass sortition again
+		if m.Header.RootHeight < b.RootHeight {
+			return nil
+		}
+		// keep a single ELECTION message per candidate (the sender is the VRF signer, enforced in CheckProposerMessage)
+		// so the list is bounded by the committee size even if the chain is stuck through many NEW_COMMITTEE resets
+		idx := slices.IndexFunc(phaseProposal, func(compare *Message) bool {
+			return bytes.Equal(compare.GetSignature().GetPublicKey(), m.GetSignature().GetPublicKey())
 		})
-		if !alreadyExists {
+		switch {
+		case idx < 0:
 			roundProposal[phaseToString(phase)] = append(phaseProposal, m)
+		case phaseProposal[idx].GetHeader().GetRootHeight() <= m.Header.RootHeight:
+			phaseProposal[idx] = m
 		}
 	} else {
 		// The proposer is already authenticated, so there is one proposal per phase.
@@ -56,12 +65,22 @@ func (b *BFT) AddProposal(m *Message) lib.ErrorI {
 }
 
 // ProposalsResetForNewCommittee resets proposals when the root chain sends a 'NewCommittee' reset command
-func (b *BFT) ProposalsResetForNewCommittee() {
+// - rootHeight is the root height of the new view
+func (b *BFT) ProposalsResetForNewCommittee(rootHeight uint64) {
 	// initialize a new proposals map for the current height
 	propsForHeight := make(ProposalsForHeight)
 	propsForHeight[0] = make(map[string][]*Message)
 	if !b.usesDeterministicProposers() {
-		propsForHeight[0][phaseToString(Election)] = b.Proposals[0][phaseToString(Election)]
+		// preserve R0 election candidates sent for the new view before the reset, so they are not lost
+		// candidates from older root heights are dropped: they can never pass sortition again and would otherwise
+		// accumulate (and be re-verified every ELECTION-VOTE) for as long as the chain is stuck at this height
+		var candidates []*Message
+		for _, m := range b.Proposals[0][phaseToString(Election)] {
+			if m.GetHeader().GetRootHeight() >= rootHeight {
+				candidates = append(candidates, m)
+			}
+		}
+		propsForHeight[0][phaseToString(Election)] = candidates
 	}
 	// replace existing proposals with the new structure
 	b.Proposals = propsForHeight
@@ -94,6 +113,10 @@ func (b *BFT) GetElectionCandidates() (candidates []VRFCandidate) {
 	// for each Election proposal message
 	// validate the VRF and verify is a candidate
 	for _, m := range roundProposal[phaseToString(Election)] {
+		// skip candidacies from another root height without paying for a BLS pairing, as the VRF seed includes the root height
+		if m.GetHeader().GetRootHeight() != b.RootHeight {
+			continue
+		}
 		// define convenience variable
 		vrf := m.GetVrf()
 		// get the validator from the set

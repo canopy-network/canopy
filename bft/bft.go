@@ -1119,12 +1119,12 @@ func (b *BFT) NewHeight(keepLocks ...bool) {
 	b.roundZeroNewView = keepLock
 	// reset VotesForHeight
 	b.Votes = make(VotesForHeight)
-	// reset ProposalsForHeight
-	b.ProposalsResetForNewCommittee()
 	// reset PacemakerMessages
 	b.PacemakerMessages = make(PacemakerMessages)
 	// initialize Round 0
 	b.NewRound(true)
+	// reset ProposalsForHeight (after NewRound so the root height of the new view is loaded)
+	b.ProposalsResetForNewCommittee(b.RootHeight)
 	// Deterministic mode enters PROPOSE directly while legacy mode retains the VRF election protocol.
 	b.Phase = Election
 	if b.usesDeterministicProposers() {
