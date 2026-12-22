@@ -20,19 +20,8 @@ func TestAddProposal(t *testing.T) {
 		error   string
 	}{
 		{
-			name:   "same phase",
-			detail: "a message for this view was already received but it was from a different proposer",
-			preAdd: []*Message{
-				{
-					Header: &lib.View{
-						Phase:      lib.Phase_ELECTION,
-						RootHeight: 1,
-					},
-					Signature: &lib.Signature{
-						PublicKey: keys[0].PublicKey().Bytes(),
-					},
-				},
-			},
+			name:   "obsolete election proposal",
+			detail: "deterministic election does not store VRF candidates",
 			message: &Message{
 				Header: &lib.View{
 					Phase:      lib.Phase_ELECTION,
@@ -42,6 +31,7 @@ func TestAddProposal(t *testing.T) {
 					PublicKey: keys[1].PublicKey().Bytes(),
 				},
 			},
+			error: "wrong phase",
 		},
 
 		{
@@ -50,8 +40,7 @@ func TestAddProposal(t *testing.T) {
 			preAdd: []*Message{
 				{
 					Header: &lib.View{
-						Phase:      lib.Phase_ELECTION,
-						RootHeight: 1,
+						Phase: lib.Phase_PROPOSE,
 					},
 					Signature: &lib.Signature{
 						PublicKey: keys[0].PublicKey().Bytes(),
@@ -60,7 +49,7 @@ func TestAddProposal(t *testing.T) {
 			},
 			message: &Message{
 				Header: &lib.View{
-					Phase: lib.Phase_PROPOSE,
+					Phase: lib.Phase_PRECOMMIT,
 				},
 				Signature: &lib.Signature{
 					PublicKey: keys[1].PublicKey().Bytes(),
@@ -134,6 +123,7 @@ func TestAddProposalElectionOnePerCandidate(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := newTestConsensus(t, Election, 3)
+			c.bft.Config.ProposerMode = lib.ProposerModeVRF
 			for _, a := range test.adds {
 				require.NoError(t, c.bft.AddProposal(&Message{
 					Header:    &lib.View{Phase: Election, RootHeight: a.rootHeight},
@@ -152,6 +142,7 @@ func TestAddProposalElectionOnePerCandidate(t *testing.T) {
 
 func TestProposalsResetForNewCommittee(t *testing.T) {
 	c := newTestConsensus(t, Election, 3)
+	c.bft.Config.ProposerMode = lib.ProposerModeVRF
 	c.bft.RootHeight = 5
 	newElection := func(k crypto.PrivateKeyI, round, rootHeight uint64) *Message {
 		return &Message{
@@ -172,6 +163,7 @@ func TestProposalsResetForNewCommittee(t *testing.T) {
 
 func TestElectionCandidatesBoundedWhileStuck(t *testing.T) {
 	c := newTestConsensus(t, Election, 3)
+	c.bft.Config.ProposerMode = lib.ProposerModeVRF
 	c.setSortitionData(t)
 	// simulate a nested chain stuck at one height through many root-chain (NEW_COMMITTEE) resets
 	for rootHeight := uint64(1); rootHeight <= 500; rootHeight++ {
@@ -194,13 +186,44 @@ func TestElectionCandidatesBoundedWhileStuck(t *testing.T) {
 
 func TestGetElectionCandidatesSkipsOtherRootHeights(t *testing.T) {
 	c := newTestConsensus(t, Election, 3)
+	c.bft.Config.ProposerMode = lib.ProposerModeVRF
 	c.setSortitionData(t)
-	// the deterministic key set has at least one candidate at the local root height
-	c.simElectionPhase(t)
+	// every validator sends an ELECTION message at the local root height
+	for _, k := range c.valKeys {
+		msg := &Message{
+			Header: c.view(Election),
+			Vrf:    VRF(c.cont.proposers.Addresses, 0, 1, 0, k),
+		}
+		require.NoError(t, msg.Sign(k))
+		require.NoError(t, c.bft.HandleMessage(msg))
+	}
+	// the hardcoded key set has at least one candidate
 	require.NotEmpty(t, c.bft.GetElectionCandidates())
 	// the same valid VRFs relabeled with another root height are not candidates
 	for _, m := range c.bft.Proposals[0][phaseToString(Election)] {
 		m.Header.RootHeight = 2
 	}
 	require.Empty(t, c.bft.GetElectionCandidates())
+}
+
+func TestNewHeightPrunesCandidatesAgainstNewRootHeight(t *testing.T) {
+	c := newTestConsensus(t, Election, 3)
+	c.bft.Config.ProposerMode = lib.ProposerModeVRF
+	newElection := func(k crypto.PrivateKeyI, rootHeight uint64) *Message {
+		return &Message{
+			Header:    &lib.View{Phase: Election, RootHeight: rootHeight},
+			Signature: &lib.Signature{PublicKey: k.PublicKey().Bytes()},
+		}
+	}
+	stale, early := newElection(c.valKeys[0], 1), newElection(c.valKeys[1], 2)
+	require.NoError(t, c.bft.AddProposal(stale))
+	require.NoError(t, c.bft.AddProposal(early))
+	// a proposal from the old view must not survive the reset
+	require.NoError(t, c.bft.AddProposal(&Message{Header: &lib.View{Phase: Propose, RootHeight: 1}}))
+	// the root chain advances, then triggers a NEW_COMMITTEE reset
+	c.cont.rootHeight = 2
+	c.bft.NewHeight(true)
+	require.Equal(t, uint64(2), c.bft.RootHeight)
+	require.Equal(t, []*Message{early}, c.bft.Proposals[0][phaseToString(Election)])
+	require.Empty(t, c.bft.Proposals[0][phaseToString(Propose)])
 }

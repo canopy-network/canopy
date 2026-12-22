@@ -690,9 +690,7 @@ func (s *Store) MaybeCompact() {
 	compactionInterval := s.config.StoreConfig.LSSCompactionInterval
 	version := s.Version()
 	if compactionInterval > 0 && version%compactionInterval == 0 {
-		s.jobs.Add(1)
-		go func() {
-			defer s.jobs.Done()
+		s.jobs.Go(func() {
 			now := time.Now()
 			// trigger compaction of store keys
 			if err := s.Compact(version, latestStatePrefix); err != nil {
@@ -709,7 +707,11 @@ func (s *Store) MaybeCompact() {
 				s.log.Errorf("HSS key compaction failed: %s", err)
 			}
 			s.metrics.UpdateStoreJobMetrics(0, time.Since(now), 0)
-		}()
+			// compact the state commitment store on the same cadence as the HSS
+			if err := s.Compact(version, stateCommitIDPrefix); err != nil {
+				s.log.Errorf("SC key compaction failed: %s", err)
+			}
+		})
 	}
 }
 

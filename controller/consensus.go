@@ -324,7 +324,8 @@ func (c *Controller) ListenForConsensus() {
 				return
 			}
 			// direct consensus messages must come from their signer; gossip messages may come from a relay
-			if !validConsensusSender(msg.Sender.Address.PublicKey, bftMsg, c.P2P.GossipMode()) {
+			allowRelay := c.P2P.GossipMode() || (c.Config.ConsensusConfig.UsesDeterministicProposers() && bftMsg.IsPacemakerMessage())
+			if !validConsensusSender(msg.Sender.Address.PublicKey, bftMsg, allowRelay) {
 				return lib.ErrInvalidSigner()
 			}
 			// check and add the message to the cache to prevent duplicates
@@ -365,6 +366,10 @@ func (c *Controller) ShouldGossip(msg *bft.Message) (gossip bool, exit bool) {
 	// only gossip when enabled
 	if !c.P2P.GossipMode() {
 		return
+	}
+	// Drop retired VRF election proposals before gossip regardless of their other fields.
+	if msg == nil || (c.Config.ConsensusConfig.UsesDeterministicProposers() && msg.Header != nil && msg.Header.Phase == bft.Election) {
+		return false, true
 	}
 	// gossip cases
 	switch {
@@ -591,6 +596,25 @@ func (c *Controller) SendBlock(maxHeight, vdfIterations uint64, blockAndCert *li
 
 // INTERNAL HELPERS BELOW
 
+// UpdateActiveMustConnect() updates the p2p must connects with the committee deciding the height being built
+// latest is the latest root committee, used while the committee isn't pinned; nil skips the update in that case
+func (c *Controller) UpdateActiveMustConnect(latest *lib.ConsensusValidators) {
+	rootHeight, pinned := c.ActiveRootHeight()
+	if !pinned {
+		if latest != nil {
+			c.UpdateP2PMustConnect(latest)
+		}
+		return
+	}
+	// load the pinned committee, the one voting on the height being built
+	committee, err := c.LoadCommittee(c.LoadRootChainId(c.ChainHeight()), rootHeight)
+	if err != nil {
+		c.log.Errorf("Unable to load the active committee for the must connects: %s", err.Error())
+		return
+	}
+	c.UpdateP2PMustConnect(committee.ValidatorSet)
+}
+
 // UpdateP2PMustConnect() tells the P2P module which nodes are *required* to be connected to (usually fellow committee members or none if not in committee)
 func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	// handle empty validator set
@@ -602,8 +626,10 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	mustConnects, selfIsValidator := make([]*lib.PeerAddress, 0), false
 	// for each member of the committee
 	for _, member := range v.ValidatorSet {
+		// resolve the port on a copy, the validator set may be shared with the cached committees
+		netAddress := member.NetAddress
 		// if an error occurred
-		if err := lib.ResolveAndReplacePort(&member.NetAddress, c.Config.ChainId); err != nil {
+		if err := lib.ResolveAndReplacePort(&netAddress, c.Config.ChainId); err != nil {
 			// log the error
 			c.log.Error(err.Error())
 			// exit
@@ -617,7 +643,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 		// create the peer object and add it to the list
 		mustConnects = append(mustConnects, &lib.PeerAddress{
 			PublicKey:  member.PublicKey,
-			NetAddress: member.NetAddress,
+			NetAddress: netAddress,
 			PeerMeta:   &lib.PeerMeta{NetworkId: c.Config.NetworkID, ChainId: c.Config.ChainId},
 		})
 	}
@@ -627,7 +653,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 	// if this node 'is validator'
 	if selfIsValidator {
 		// log the must connect update
-		c.log.Info("Self IS a validator 👍")
+		c.log.Info("Self IS in the active committee 👍")
 		gossip := c.Config.GossipThreshold > 0 && lenMustConnects >= int(c.Config.GossipThreshold)
 		c.P2P.SetGossipMode(gossip)
 		// on gossip, explicitly rely on the dial peers for new peer connections
@@ -639,7 +665,7 @@ func (c *Controller) UpdateP2PMustConnect(v *lib.ConsensusValidators) {
 		// send the list to the p2p module
 		c.P2P.MustConnectsReceiver <- mustConnects
 	} else {
-		c.log.Info("Self IS NOT a validator 👎")
+		c.log.Info("Self IS NOT in the active committee 👎")
 	}
 }
 
@@ -659,6 +685,7 @@ func (c *Controller) pollMaxHeight(backoff int) (max, minVDF uint64, syncingPeer
 	go c.RequestBlock(true)
 	// debug log the current status
 	c.log.Debug("Waiting for peer max heights")
+	timeout := time.After(p2p.PollMaxHeightTimeoutS * time.Second * time.Duration(backoff))
 	// loop until timeout case
 	for {
 		// block until one of the cases is satisfied
@@ -694,7 +721,7 @@ func (c *Controller) pollMaxHeight(backoff int) (max, minVDF uint64, syncingPeer
 				maxHeight = int(blockMessage.MaxHeight)
 			}
 		// if a timeout occurred
-		case <-time.After(p2p.PollMaxHeightTimeoutS * time.Second * time.Duration(backoff)):
+		case <-timeout:
 			// if the maximum height or vdf iterations remains unset
 			if maxHeight == -1 || minimumVDFIterations == -1 {
 				// log the status of no heights received
@@ -764,6 +791,8 @@ func (c *Controller) finishSyncing() {
 	c.Mempool.L.Unlock()
 	// set the startup block metric (block height when first sync completed)
 	c.Metrics.SetStartupBlock(c.FSM.Height())
+	// connect to the committee pinned by the synced blocks
+	c.UpdateActiveMustConnect(nil)
 	// signal a reset of bft for the chain
 	c.Consensus.ResetBFT <- bft.ResetBFT{StartTime: c.LoadLastCommitTime(c.FSM.Height())}
 	// set syncing to false
