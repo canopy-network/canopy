@@ -230,6 +230,8 @@ func (b *BFT) Start() {
 						b.deadlineMs.Store(b.BFTStartTime.Add(time.Duration(b.Config.BlockTimeMS()*3) * time.Millisecond).UnixMilli())
 					}
 				}
+				// publish the new view here as the phase timer may never expire on a node outside the committee
+				b.Metrics.UpdateBFTView(b.Height, b.RootHeight, b.LoadRootChainId(b.Height), b.Round, b.Phase)
 				deferred = b.takeFutureMessages(b.Height)
 			}()
 			// Replay a next-height consensus message that overtook its finalized block only after the atomic height/committee reset is visible.
