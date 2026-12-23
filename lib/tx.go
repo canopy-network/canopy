@@ -166,12 +166,8 @@ func (x *Transaction) GetSignBytes() ([]byte, ErrorI) {
 	})
 }
 
-// GetMultisigIntentID returns a stable replay identifier for a threshold-BLS
-// transaction. The identifier intentionally excludes the signer bitmap and aggregate
-// signature so alternate valid signer subsets produce the same ID.
-//
-// Layout: SHA-256(0x01 || multisig account address || SHA-256(canonical sign bytes)).
-// A nil ID means the transaction does not use a threshold-BLS account key.
+// GetMultisigIntentID binds the authorizing account and canonical sign bytes for
+// threshold accounts and randomized FN-DSA signatures, independently of the envelope.
 func (x *Transaction) GetMultisigIntentID() ([]byte, ErrorI) {
 	if x == nil || x.Signature == nil || len(x.Signature.PublicKey) == 0 {
 		return nil, nil
@@ -180,15 +176,21 @@ func (x *Transaction) GetMultisigIntentID() ([]byte, ErrorI) {
 	if err != nil {
 		return nil, err
 	}
-	multiKey, ok := publicKey.(*crypto.BLS12381MultiPublicKey)
-	if !ok || multiKey.Threshold() == 0 {
+	switch key := publicKey.(type) {
+	case crypto.ThresholdMultiPublicKeyI:
+		if key.Threshold() == 0 {
+			return nil, nil
+		}
+	case *crypto.FNDSA1024PublicKey:
+		// Multiple randomized signatures can authorize the same transaction.
+	default:
 		return nil, nil
 	}
 	signBytes, err := x.GetSignBytes()
 	if err != nil {
 		return nil, err
 	}
-	address := multiKey.Address().Bytes()
+	address := publicKey.Address().Bytes()
 	signHash := crypto.Hash(signBytes)
 	preimage := make([]byte, 1+len(address)+len(signHash))
 	preimage[0] = multisigIntentDomainV1

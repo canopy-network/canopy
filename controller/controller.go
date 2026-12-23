@@ -34,6 +34,8 @@ type Controller struct {
 	Metrics          *lib.Metrics                            // telemetry
 	LastValidatorSet map[uint64]map[uint64]*lib.ValidatorSet // cache [height][chainID] -> set
 
+	OnActiveCommittee func(*lib.ConsensusValidators)
+
 	FSM       *fsm.StateMachine // the core protocol component responsible for maintaining and updating the state of the blockchain
 	Mempool   *Mempool          // the in memory list of pending transactions
 	Consensus *bft.BFT          // the async consensus process between the committee members for the chain

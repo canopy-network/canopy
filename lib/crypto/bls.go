@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	BLS12381PrivKeySize   = 32
-	BLS12381PubKeySize    = 48
-	BLS12381SignatureSize = 96
+	maxMultiPublicKeyBytes = 1_000_000
+	BLS12381PrivKeySize    = 32
+	BLS12381PubKeySize     = 48
+	BLS12381SignatureSize  = 96
 )
 
 // ensure the BLS private key conforms to the PrivateKeyI interface
@@ -312,8 +313,12 @@ func NewAccountAuthMultiBLSFromPoints(publicKeys []kyber.Point, bitmap []byte, t
 // NewMultiBLSFromPublicKey creates a BLS multikey from serialized bytes.
 // The encoded public key order is preserved exactly so bitmap signer indices survive a Bytes()/decode roundtrip.
 func NewMultiBLSFromPublicKey(publicKey []byte) (MultiPublicKeyI, error) {
+	return decodeMultiPublicKey(publicKey, true)
+}
+
+func decodeMultiPublicKey(publicKey []byte, blsOnly bool) (MultiPublicKeyI, error) {
 	size, errInvalidPK := len(publicKey), errors.New("invalid public key")
-	if size == 0 || size > 1_000_000 {
+	if size == 0 || size > maxMultiPublicKeyBytes {
 		return nil, errInvalidPK
 	}
 	// unmarshal into a multi-public-key
@@ -338,6 +343,19 @@ func NewMultiBLSFromPublicKey(publicKey []byte) (MultiPublicKeyI, error) {
 		if mpk.Bitmap[len(mpk.Bitmap)-1]&paddingMask != 0 {
 			return nil, errInvalidPK
 		}
+	}
+	if !blsOnly && (mpk.IndividualSignatures || len(mpk.PublicKeys[0]) == FNDSA1024PubKeySize) {
+		key, err := newSignatureBundle(mpk.PublicKeys, mpk.Threshold)
+		if err != nil {
+			return nil, err
+		}
+		if err = key.SetBitmap(mpk.Bitmap); err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(publicKey, key.Bytes()) {
+			return nil, errInvalidPK
+		}
+		return key, nil
 	}
 	var points []kyber.Point
 	seen := make(map[string]struct{}, len(mpk.PublicKeys))

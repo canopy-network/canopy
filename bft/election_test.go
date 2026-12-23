@@ -95,6 +95,24 @@ func TestSortitionAndVerifyCandidate(t *testing.T) {
 	}
 }
 
+func TestFNDSASortition(t *testing.T) {
+	key, err := crypto.NewFNDSA1024PrivateKey()
+	require.NoError(t, err)
+	data := newTestSortitionData(t, newTestConsensus(t, Election, 5))
+	p := &SortitionParams{SortitionData: data, PrivateKey: key}
+	score, _, selected := Sortition(p)
+	again, proof, candidate := Sortition(p)
+	require.Equal(t, score, again)
+	require.Equal(t, selected, candidate)
+	verify := &SortitionVerifyParams{SortitionData: data, PublicKey: key.PublicKey(), Signature: proof.Signature}
+	verified, candidate := VerifyCandidate(verify)
+	require.Equal(t, score, verified)
+	require.Equal(t, selected, candidate)
+	verify.Signature[0] ^= 1
+	verified, _ = VerifyCandidate(verify)
+	require.Nil(t, verified)
+}
+
 func TestWhenIsCandidate(t *testing.T) {
 	for i := 1; i < 8; i++ {
 		c := newTestConsensus(t, Election, i)

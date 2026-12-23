@@ -46,8 +46,7 @@ type Validator struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// address: the short version of the public key of the operator of the service, corresponding to the 2
 	Address []byte `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	// public_key: the public cryptographic identity of the operator of the service. This key must be an aggregable BLS
-	// key for efficiency in the BFT process.
+	// public_key: the current operator public key, also used for consensus by active validators.
 	PublicKey []byte `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"publicKey"` // @gotags: json:"publicKey"
 	// net_address: the tcp peer-to-peer address of the node to enable easy discovery of the peer for multi-consensus
 	NetAddress string `protobuf:"bytes,3,opt,name=net_address,json=netAddress,proto3" json:"netAddress"` // @gotags: json:"netAddress"

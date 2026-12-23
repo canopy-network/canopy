@@ -298,7 +298,7 @@ func (s *StateMachine) checkSignatureEnvelope(tx *lib.Transaction, batchSigVerif
 	if e != nil {
 		return nil, ErrInvalidPublicKey(e)
 	}
-	if multiKey, ok := publicKey.(*crypto.BLS12381MultiPublicKey); ok && multiKey.Threshold() == 0 {
+	if multiKey, ok := publicKey.(crypto.ThresholdMultiPublicKeyI); ok && multiKey.Threshold() == 0 {
 		return nil, ErrInvalidSignature()
 	}
 	if !bytes.Equal(tx.Signature.PublicKey, publicKey.Bytes()) {
@@ -545,15 +545,19 @@ func NewStakeTx(signer crypto.PrivateKeyI, from lib.HexBytes, outputAddress cryp
 }
 
 // NewEditStakeTx() creates a EditStakeTransaction object in the interface form of TransactionI
-func NewEditStakeTx(signer crypto.PrivateKeyI, from, outputAddress crypto.AddressI, netAddress string, committees []uint64, amount, networkId, chainId, fee, height uint64, earlyWithdrawal bool, memo string) (lib.TransactionI, lib.ErrorI) {
-	return NewTransaction(signer, &MessageEditStake{
+func NewEditStakeTx(signer crypto.PrivateKeyI, from, outputAddress crypto.AddressI, netAddress string, committees []uint64, amount, networkId, chainId, fee, height uint64, earlyWithdrawal bool, memo string, operatorPub ...[]byte) (lib.TransactionI, lib.ErrorI) {
+	msg := &MessageEditStake{
 		Address:       from.Bytes(),
 		Amount:        amount,
 		Committees:    committees,
 		NetAddress:    netAddress,
 		OutputAddress: outputAddress.Bytes(),
 		Compound:      !earlyWithdrawal,
-	}, networkId, chainId, fee, height, memo)
+	}
+	if len(operatorPub) > 0 {
+		msg.OperatorPub = operatorPub[0]
+	}
+	return NewTransaction(signer, msg, networkId, chainId, fee, height, memo)
 }
 
 // NewUnstakeTx() creates a UnstakeTransaction object in the interface form of TransactionI

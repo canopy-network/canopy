@@ -23,7 +23,7 @@ type (
 	VoteSet struct {
 		Vote            *Message               `json:"vote,omitempty"`
 		TotalVotedPower uint64                 `json:"totalVotedPower,omitempty"`
-		multiKey        crypto.MultiPublicKeyI // tracks and aggregates bls signatures from replicas
+		multiKey        crypto.MultiPublicKeyI // tracks signatures from replicas
 	}
 )
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/alecthomas/units"
 	"github.com/canopy-network/canopy/lib/crypto"
+	"google.golang.org/protobuf/proto"
 )
 
 /* This file has logic to certify the next block and result decided by a bft quorum */
@@ -17,7 +18,8 @@ const (
 	// the max possible block size without checking the governance parameter in state
 	GlobalMaxBlockSize = int(256 * units.MB)
 	// ensures developers are aware of a change to the header size (which is a consensus breaking change)
-	ExpectedMaxBlockHeaderSize = 1652
+	LegacyMaxBlockHeaderSize   = 1652
+	ExpectedMaxBlockHeaderSize = 131307
 	// maximums
 	MaxDepositsPerDexBatch  = 5_000
 	MaxWithdrawsPerDexBatch = 5_000
@@ -97,7 +99,7 @@ func (x *QuorumCertificate) CheckBasic() ErrorI {
 		// is QC with proposer key (ELECTION)
 	} else {
 		// ensure the proposer key is the proper size
-		if len(x.ProposerKey) != crypto.BLS12381PubKeySize {
+		if crypto.ConsensusSignatureSize(x.ProposerKey) == 0 {
 			return ErrInvalidSigner()
 		}
 		// ensure the results and result hash are empty
@@ -1260,9 +1262,10 @@ func (x *DoubleSigner) UnmarshalJSON(jsonBytes []byte) (err error) {
 	return
 }
 
+var fixedBlockHeaderSize uint64
+
 func init() {
-	// calculate the MaxBlockHeader programmatically
-	maxBlockHeader, err := Marshal(&BlockHeader{
+	fixedBlockHeaderSize = uint64(proto.Size(&BlockHeader{
 		Height:             math.MaxUint64,
 		Hash:               crypto.MaxHash,
 		NetworkId:          math.MaxInt8,
@@ -1281,34 +1284,33 @@ func init() {
 			Output:     bytes.Repeat([]byte("F"), 528),
 			Iterations: math.MaxUint64,
 		},
-		LastQuorumCertificate: &QuorumCertificate{
-			Header: &View{
-				NetworkId:  math.MaxInt8,
-				ChainId:    math.MaxUint64,
-				Height:     math.MaxUint64,
-				RootHeight: math.MaxUint64,
-				Round:      math.MaxUint64,
-				Phase:      math.MaxInt8,
-			},
-			ResultsHash: crypto.MaxHash,
-			BlockHash:   crypto.MaxHash,
-			ProposerKey: bytes.Repeat([]byte("F"), crypto.BLS12381PubKeySize),
-			Signature: &AggregateSignature{
-				Signature: bytes.Repeat([]byte("F"), crypto.BLS12381SignatureSize),
-				Bitmap:    bytes.Repeat([]byte("F"), crypto.MaxBitmapSize(100)),
-			},
+	}))
+	MaxBlockHeaderSize = BlockHeaderSizeWithQC(&QuorumCertificate{
+		Header: &View{
+			NetworkId:  math.MaxInt8,
+			ChainId:    math.MaxUint64,
+			Height:     math.MaxUint64,
+			RootHeight: math.MaxUint64,
+			Round:      math.MaxUint64,
+			Phase:      math.MaxInt8,
+		},
+		ResultsHash: crypto.MaxHash,
+		BlockHash:   crypto.MaxHash,
+		ProposerKey: bytes.Repeat([]byte("F"), crypto.FNDSA1024PubKeySize),
+		Signature: &AggregateSignature{
+			Signature: bytes.Repeat([]byte("F"), 100*crypto.FNDSA1024SignatureSize),
+			Bitmap:    bytes.Repeat([]byte("F"), crypto.MaxBitmapSize(100)),
 		},
 	})
-	// if an error occurred during the byte conversion or calculation
-	if err != nil {
-		// fatal exit program
-		panic(err)
-	}
-	// set the max block header
-	MaxBlockHeaderSize = uint64(len(maxBlockHeader))
 	// do a sanity check of the expected size to make developers aware if something changed
 	if MaxBlockHeaderSize != ExpectedMaxBlockHeaderSize {
 		// fatal exit and descriptive warning
 		panic(fmt.Sprintf("Max_Header_Size changed from %d to %d; This is a consensus breaking change", ExpectedMaxBlockHeaderSize, MaxBlockHeaderSize))
 	}
+}
+
+// BlockHeaderSizeWithQC reserves the serialized certificate carried by this block,
+// including variable-length signatures and protobuf length prefixes.
+func BlockHeaderSizeWithQC(qc *QuorumCertificate) uint64 {
+	return fixedBlockHeaderSize + uint64(proto.Size(&BlockHeader{LastQuorumCertificate: qc}))
 }

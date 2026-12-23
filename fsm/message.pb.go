@@ -267,6 +267,7 @@ type MessageEditStake struct {
 	// signer: this field is needed so that the protocol may save the signer once they're identified by their public key
 	// this is necessary because only the output address may edit the output field.
 	Signer        []byte `protobuf:"bytes,7,opt,name=signer,proto3" json:"signer,omitempty"`
+	OperatorPub   []byte `protobuf:"bytes,8,opt,name=operator_pub,json=operatorPub,proto3" json:"operator_pub,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -346,6 +347,13 @@ func (x *MessageEditStake) GetCompound() bool {
 func (x *MessageEditStake) GetSigner() []byte {
 	if x != nil {
 		return x.Signer
+	}
+	return nil
+}
+
+func (x *MessageEditStake) GetOperatorPub() []byte {
+	if x != nil {
+		return x.OperatorPub
 	}
 	return nil
 }
@@ -1415,7 +1423,7 @@ const file_message_proto_rawDesc = "" +
 	"\x0eoutput_address\x18\x05 \x01(\fR\routputAddress\x12\x1a\n" +
 	"\bdelegate\x18\x06 \x01(\bR\bdelegate\x12\x1a\n" +
 	"\bcompound\x18\a \x01(\bR\bcompound\x12\x16\n" +
-	"\x06signer\x18\b \x01(\fR\x06signer\"\xe0\x01\n" +
+	"\x06signer\x18\b \x01(\fR\x06signer\"\x83\x02\n" +
 	"\x10MessageEditStake\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12\x16\n" +
 	"\x06amount\x18\x02 \x01(\x04R\x06amount\x12\x1e\n" +
@@ -1426,7 +1434,8 @@ const file_message_proto_rawDesc = "" +
 	"netAddress\x12%\n" +
 	"\x0eoutput_address\x18\x05 \x01(\fR\routputAddress\x12\x1a\n" +
 	"\bcompound\x18\x06 \x01(\bR\bcompound\x12\x16\n" +
-	"\x06signer\x18\a \x01(\fR\x06signer\"*\n" +
+	"\x06signer\x18\a \x01(\fR\x06signer\x12!\n" +
+	"\foperator_pub\x18\b \x01(\fR\voperatorPub\"*\n" +
 	"\x0eMessageUnstake\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\"(\n" +
 	"\fMessagePause\x12\x18\n" +
