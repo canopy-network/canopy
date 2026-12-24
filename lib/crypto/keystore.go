@@ -438,6 +438,9 @@ func DecryptPrivateKey(epk *EncryptedPrivateKey, password []byte) (pk PrivateKey
 // kdf derives an AES-GCM encryption key and nonce from a password and salt using Argon2 key derivation
 // This key is used to initialize AES-GCM, and a 12-byte nonce is returned for encryption
 func kdf(password, salt []byte, time, memoryKB uint32, threads uint8) (gcm cipher.AEAD, nonce []byte, err error) {
+	if time == 0 || memoryKB == 0 || threads == 0 {
+		return nil, nil, errors.New("invalid kdf parameters: time, memory, and threads must be positive")
+	}
 	// use Argon2 to derive a 32 byte key from the password and salt
 	key := argon2.Key(password, salt, time, memoryKB, threads, kdfKeyLen)
 	// init AES block cipher with the derived key
