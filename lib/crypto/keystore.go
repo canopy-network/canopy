@@ -98,25 +98,32 @@ func (ks *Keystore) Import(encrypted *EncryptedPrivateKey, opts ImportOpts) erro
 			return err
 		}
 	}
-	// TODO: better naming
-	encrypted.KeyAddress = hex.EncodeToString(opts.Address)
-	encrypted.KeyNickname = opts.Nickname
+	keyAddress := hex.EncodeToString(opts.Address)
 
 	// this is needed to prevent saving various nicknames for the same address
 	var oldNickname string
-	oldKey := ks.AddressMap[encrypted.KeyAddress]
+	oldKey := ks.AddressMap[keyAddress]
 	if oldKey != nil {
 		oldNickname = oldKey.KeyNickname
 	}
+
+	// validate nickname uniqueness before mutating the keystore
+	if opts.Nickname != "" {
+		if existingAddr, ok := ks.NicknameMap[opts.Nickname]; ok && existingAddr != keyAddress {
+			return errors.New("nickname already used")
+		}
+	}
+
 	if oldNickname != "" {
 		delete(ks.NicknameMap, oldNickname)
 	}
 
+	// TODO: better naming
+	encrypted.KeyAddress = keyAddress
+	encrypted.KeyNickname = opts.Nickname
+
 	// only track the nickname -> address mapping when a nickname was provided
 	if opts.Nickname != "" {
-		if _, ok := ks.NicknameMap[opts.Nickname]; ok && opts.Nickname != oldNickname {
-			return errors.New("nickname already used")
-		}
 		ks.NicknameMap[opts.Nickname] = encrypted.KeyAddress
 	}
 
