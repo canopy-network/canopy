@@ -62,15 +62,16 @@ canopy start
 
 ## How to Run It with 🐳 Docker
 
-➪ To run a Canopy `Localnet` in a *containerized* environment, use the following commands:
+Build and start a local Canopy network in Docker, then follow the logs.
+
 ```bash
-make docker/build
-make docker/up-fast
-make docker/logs
-
-or simply
-
 make docker/up && make docker/logs
+```
+
+You can also build the images separately and start the network with `docker/up-fast`.
+
+```bash
+make docker/build && make docker/up-fast && make docker/logs
 ```
 
 ## Running Tests
